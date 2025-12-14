@@ -1,10 +1,14 @@
-# -*- coding: gbk -*-
+# -*- coding: utf-8 -*-
 import jieba
 import jieba.posseg as pseg
 
+
+###æŠ½å–å®ä½“
+
+
 class EntityExtractor:
     def __init__(self,entity_files):
-        '''³õÊ¼»¯ÊµÌå³éÈ¡Æ÷'''
+        '''åˆå§‹åŒ–å®ä½“æŠ½å–å™¨'''
         self.entity_files =entity_files
         self.load_entities()
 
@@ -13,20 +17,20 @@ class EntityExtractor:
     #     for entity_type,path in self.entity_files.items():
     #         with open(path,'r') as f:
     #             self.entities[entity_type].update(line.strip() for line in f)
-    #         #Ìí¼Ó×Ô¶¨Òå´ÊĞÔ±êÇ©
+    #         #æ·»åŠ è‡ªå®šä¹‰è¯æ€§æ ‡ç­¾
     #         for word in self.entities[entity_type]:
     #             jieba.add_word(word,tag=f'n_{entity_type}')
     def load_entities(self):
         self.entities = {entity_type: set() for entity_type in self.entity_files}
         for entity_type, paths in self.entity_files.items():
-            # ±éÀúÂ·¾¶ÁĞ±í
+            # éå†è·¯å¾„åˆ—è¡¨
             for path in paths:
                 try:
                     with open(path, 'r', encoding='utf-8') as f:
                         self.entities[entity_type].update(line.strip() for line in f)
                 except FileNotFoundError:
-                    print(f"ÎÄ¼ş {path} Î´ÕÒµ½¡£")
-            # Ìí¼Ó×Ô¶¨Òå´ÊĞÔ±êÇ©
+                    print(f"æ–‡ä»¶ {path} æœªæ‰¾åˆ°ã€‚")
+            # æ·»åŠ è‡ªå®šä¹‰è¯æ€§æ ‡ç­¾
             for word in self.entities[entity_type]:
                 jieba.add_word(word, tag=f'n_{entity_type}')
 
@@ -34,9 +38,9 @@ class EntityExtractor:
 
     def extract_entities(self,text):
         '''
-        ´ÓÎÄ±¾ÖĞÌáÈ¡ÊµÌå
+        ä»æ–‡æœ¬ä¸­æå–å®ä½“
         :param text:
-        :return: ×Öµä
+        :return: å­—å…¸
         '''
         words=pseg.cut(text)
         tap_mapping={f'n_{k}': k for k in self.entity_files.keys()}

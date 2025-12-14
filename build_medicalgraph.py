@@ -1,11 +1,14 @@
+
 import os
 import json
 from py2neo import Graph, Node
+import chardet
+# 创建图数据库
 
 class MedicalGraph:
     def __init__(self):
         cur_dir='/'.join(os.path.abspath(__file__).split('/')[:-1])
-        self.data_path=os.path.join(cur_dir,'data/medical2.json')
+        self.data_path=os.path.join(cur_dir,'data/medical2utf8.json')
         self.g=Graph("bolt://localhost:7687", auth=("neo4j", "Cnmdhg19950523"))
 
     ##读取文件 7类节点 11类关系
@@ -34,6 +37,11 @@ class MedicalGraph:
         rels_drug_producer=[]#药品-生产厂商
 
         count=0
+
+
+
+
+
         for data in open(self.data_path):
             disease_dict={}
             count+=1
@@ -208,7 +216,7 @@ class MedicalGraph:
         self.create_relationship('Disease','Check',rels_check,'need_check','诊断检查')
         self.create_relationship('Disease','Symptom',rels_symptom,'has_symptom','症状')
         self.create_relationship('Disease','Disease',rels_acompany,'accompany_with','并发症')
-        self.create_relationship('Diaease','Department',rels_category,'belongs_to','所属科室')
+        self.create_relationship('Disease','Department',rels_category,'belongs_to','所属科室')
 
 
     '''创建实体关联边'''

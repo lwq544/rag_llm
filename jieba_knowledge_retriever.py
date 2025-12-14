@@ -1,5 +1,7 @@
-# -*- coding: gbk -*-
+# -*- coding: utf-8 -*-
 from neo4j import GraphDatabase
+
+##æŠ½å–å®žä½“å…³ç³»
 class knowledgeRetriever:
     def __init__(self,uri,user,password):
         self.uri="bolt://localhost:7687"
@@ -7,38 +9,60 @@ class knowledgeRetriever:
         self.password="Cnmdhg19950523"
         self.driver=GraphDatabase.driver(self.uri,auth=(self.user,self.password))
 
-    #»ñÈ¡¼²²¡ÊôÐÔ
+    #èŽ·å–ç–¾ç—…å±žæ€§
     def retrieve_disease_info(self,disease_name):
         """
-        ¼ìË÷¼²²¡ÏêÏ¸ÐÅÏ¢
-        :param disease_name:¼²²¡Ãû×Ö
-        :return: ¼²²¡ÐÅÏ¢×Öµä
+        æ£€ç´¢ç–¾ç—…è¯¦ç»†ä¿¡æ¯
+        :param disease_name:ç–¾ç—…åå­—
+        :return: ç–¾ç—…ä¿¡æ¯å­—å…¸
         """
-        query=(f"MATCH (d:Disease) where d.name='{disease_name}' "
-               f"RETURN "
-               f"d.name as name,"
-               f"d.desc as desc,"
-               f"d.prevent as prevent,"
-               f"d.cause as cause,"
-               f"d.get_prob as get_prob,"
-               f"d.cure_way as cure_way,"
-               f"d.cure_prob as cure_prob,"
-               f"d.easy_get as easy_get,"
-               f"d.cure_lasttime as cure_lasttime"
-               )
-        with self.driver.session() as session:
-            result=session.run(query,disease_name=disease_name)
-            return result.single().data()
+        # query=(f"MATCH (d:Disease) where d.name='{disease_name}' "
+        #        f"RETURN "
+        #        f"d.name as name,"
+        #        f"d.desc as desc,"
+        #        f"d.prevent as prevent,"
+        #        f"d.cause as cause,"
+        #        f"d.get_prob as get_prob,"
+        #        f"d.cure_way as cure_way,"
+        #        f"d.cured_prob as cured_prob,"
+        #        f"d.easy_get as easy_get,"
+        #        f"d.cure_lasttime as cure_lasttime"
+        #        )
+        query = """
+            MATCH (d:Disease) 
+            WHERE d.name = $disease_name
+            RETURN 
+                d.name as name,
+                d.desc as desc,
+                d.prevent as prevent,
+                d.cause as cause,
+               
+                d.cure_way as cure_way,
+                d.cured_prob as cured_prob,
+                d.easy_get as easy_get,
+                d.cure_lasttime as cure_lasttime
+            """
+        try:
+            with self.driver.session() as session:
+                result=session.run(query,disease_name=disease_name)
+                record=result.single()
+                if record is not None:
+                    return record.data()
+                else:
+                    return {}
+        except Exception as e:
+            print(f"æ•°æ®åº“æŸ¥è¯¢æŠ¥é”™: {e}")
+            return {}
 
-    #3.12ÐÂÔö
+    #3.12æ–°å¢ž
     def retrieve_related_info(self,entities):
         '''
-        ¸ù¾ÝÊµÌå¼ìË÷ÖªÊ¶
+        æ ¹æ®å®žä½“æ£€ç´¢çŸ¥è¯†
         :param entities:
         :return:
         '''
         cypher_queries=[]
-        if entities.get('disease'):#¼²²¡Ïà¹ØµÄËùÓÐ¹ØÏµ¶¼³é³öÀ´
+        if entities.get('disease'):#ç–¾ç—…ç›¸å…³çš„æ‰€æœ‰å…³ç³»éƒ½æŠ½å‡ºæ¥
             cypher_queries.append(
                 f"MATCH (d:Disease)-[r]->(t) where d.name in {entities['disease']}"
                 f"RETURN d.name as source,type(r) as rel,t.name as target"

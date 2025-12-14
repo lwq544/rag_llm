@@ -3,22 +3,28 @@ from jieba_entity_extractor import EntityExtractor
 from jieba_knowledge_retriever import knowledgeRetriever
 import ollama
 import time
+from config import ENTITY_FILES,NEO4J_CONFIG,MODEL_CONFIG
 
-ENTITY_FILES={
-    "disease":["dict/disease.txt"],
-    "symptom":["dict/symptom.txt"],
-    "department":["dict/department.txt"],
-    "drug":["dict/drug.txt"],
-    "food":["dict/food.txt"],
-    "producer":["dict/producer.txt"],
-    "check":["dict/check.txt"]
-}
-neo4j_uri="bolt://localhost:7687"
-neo4j_user="neo4j"
-neo4j_password="Cnmdhg19950523"
+
+# ENTITY_FILES={
+#     "disease":["dict/disease.txt"],
+#     "symptom":["dict/symptom.txt"],
+#     "department":["dict/department.txt"],
+#     "drug":["dict/drug.txt"],
+#     "food":["dict/food.txt"],
+#     "producer":["dict/producer.txt"],
+#     "check":["dict/check.txt"]
+# }
+# neo4j_uri="bolt://localhost:7687"
+# neo4j_user="neo4j"
+# neo4j_password="Cnmdhg19950523"
 
 entity_extractor=EntityExtractor(ENTITY_FILES)
-knowledge_retriever=knowledgeRetriever(neo4j_uri,neo4j_user,neo4j_password)
+knowledge_retriever=knowledgeRetriever(
+    NEO4J_CONFIG["uri"],
+    NEO4J_CONFIG["user"],
+    NEO4J_CONFIG["password"]
+    )
 
 def build_rag_prompt(messages,user_input,kg_info,disease_info):#3.17添加message
     '''
@@ -77,18 +83,20 @@ def generate_response_with_ollama(prompt):
     """
     try:
         response=ollama.chat(
-            model="deepseek-r1:1.5b",
+            model=MODEL_CONFIG["name"],
             messages=[{"role": "user", "content": prompt}],
-            options={'temperature': 0.1}
+           # prompt=prompt,
+            options={'temperature': MODEL_CONFIG["temperature"]}
         )
         return response['message']['content']
     except Exception as e:
-        return f"模型调用失败1：str(e)"
+        return f"模型调用失败1：{str(e)}"
 
 if __name__=="__main__":
     start_time=time.time()
     messages=[]
     user_input="百日咳有哪些症状？"
+
     #提取实体
     entities=entity_extractor.extract_entities(user_input)
     print("抽取的实体：",entities)
@@ -110,7 +118,10 @@ if __name__=="__main__":
     print("最终提示词：",final_prompt)
 
     #调用ollama生成回答
+    start_ollama_time=time.time()
     response=generate_response_with_ollama(final_prompt)
+    end_ollama_time=time.time()-start_ollama_time
+    print("模型调用耗时：",end_ollama_time)
     en_time=time.time()-start_time
     print("最终回答: ",response)
     print("生成回答耗时：", en_time)
