@@ -49,7 +49,7 @@ class ExperimentRunner:
                         'response_time':response_data['response_time'],
                         'entities':response_data.get('entities',{}),
                         'disease_info':response_data.get('disease_info',{}),
-                        'relation_info':response_data.get('relation_info',[]),
+                        'related_info':response_data.get('related_info',[]),
                         'model_used':response_data.get('model_used','unknown'),
                         'prompt_length':len(response_data.get('prompt',''))
 
@@ -80,13 +80,23 @@ class ExperimentRunner:
 
         for question,groups in self.results.items():
             print(f"评估问题:{question}")
-            question_metrics={}
 
-            #计算指标
-            metrics=self.metrics_calculator.calculate_all_metrics(groups,question)
+            #1.计算核心指标 以下两行去除
+            # metrics=self.metrics_calculator.calculate_all_metrics(groups,question)
+            # all_metrics[question]=metrics
+            calculated_metrics=self.metrics_calculator.calculate_all_metrics(groups,question)
 
+            # 2. 合并元数据 (Response Time, Model Used)
+            # 因为 metrics_calculator 只管计算，不负责透传原始数据，所以这里要手动 merge 回去
+            for group,metrics in calculated_metrics.items():
+                if  group in groups:
 
-            all_metrics[question]=metrics
+                    raw_data=groups[group]
+                    metrics['response_time']=raw_data.get('response_time',0)
+                    metrics['model_used']=raw_data.get('model_used','unknown')
+                    metrics['prompt_length']=raw_data.get('prompt_length',0)
+            all_metrics[question]=calculated_metrics
+
         return all_metrics
 
     def save_intermediate_results(self,results,suffix=""):
@@ -114,40 +124,47 @@ class ExperimentRunner:
     def generate_report(self,metrics_results):
         """生成报告"""
         report_data=[]
+
         for question,question_metrics in metrics_results.items():
             for group,metrics in question_metrics.items():
-                report_data.append({
+                entry={
                    'question':question,
                    'group':group,
+
+                    #----sci 核心指标----
+                    'semantic_score':metrics.get('semantic_score',0),
+                    'bleu-4':metrics.get('bleu-4',0),
+                    'rouge-l':metrics.get('rouge-l',0),
+                    'kg_utilization':metrics.get('kg_utilization',0),
+
+                    #---原核心指标
                    'accuracy':metrics.get('accuracy',0),
                    'completeness':metrics.get('completeness',0),
                    'safety':metrics.get('safety',0),
-                   'conciseness':metrics.get('conciseness',0),
+                   'hallucination_score': metrics.get('hallucination_score', 0),
+                   'medical_relevance': metrics.get('medical_relevance', 0),
+
+                    #---质量指标------
+                   'conciseness': metrics.get('conciseness', 0),
                    'professionalism':metrics.get('professionalism',0),
                    'readability':metrics.get('readability',0),
-                   'medical_relevance':metrics.get('medical_relevance',0),
-                   'hallucination_score':metrics.get('hallucination_score',0),
+
+                   #---统计指标
                    'response_time':metrics.get('response_time',0),
-                    'response_length':metrics.get('response_length',0),
-                   'word_count':metrics.get('word_count',0)
-                })
+                   'response_length':metrics.get('response_length',0),
+                   'word_count':metrics.get('word_count',0),
+
+                    #----辅助参考----
+                    'rouge-1':metrics.get('rouge-1',0),
+                    'rouge-2':metrics.get('rouge-2',0)
+                }
+                report_data.append(entry)
 
         df=pd.DataFrame(report_data)
 
-        #生成汇总统计
-        summary=df.groupby('group').agg({
-            'accuracy':['mean','std'],
-            'completeness':['mean','std'],
-            'safety':['mean','std'],
-            'conciseness':['mean','std'],
-            'professionalism':['mean','std'],
-            'readability':['mean','std'],
-            'medical_relevance':['mean','std'],
-            'hallucination_score':['mean','std'],
-            'response_time':'mean',
-            'response_length':'mean',
-            'word_count':'mean'
-        }).round(3)
+
+        numeric_cols=df.select_dtypes(include=['float64','int64']).columns
+        summary=df.groupby('group')[numeric_cols].agg(['mean','std']).round(3)
 
         #重命名列
         summary.columns=['_'.join(col).strip() for col in summary.columns.values]
@@ -159,56 +176,136 @@ class ExperimentRunner:
 
 
     def visualize_results(self,summary_df):
-        """可视化结果"""
-        plt.rcParams['font.sans-serif'] = ['SimHei']#显示中文
+        """
+    可视化结果 (SCI 顶刊风格优化版)
+    特点：Nature/Science 配色、去边框设计、双格式保存(PDF+PNG)
+    """
+        #plt.rcParams['font.sans-serif'] = ['SimHei']#显示中文
+        # 1. 设置全局绘图风格 (Seaborn Whitegrid + 字体优化)
+        sns.set_theme(style="white", font="SimHei", font_scale=1.1)
         plt.rcParams['axes.unicode_minus'] = False#显示负号
+        plt.rcParams['figure.dpi'] = 300  # 屏幕显示高清
 
-        fig,axes=plt.subplots(2,2,figsize=(16,12))
 
-        #主要指标对比图
-        #main_metrics=['accuracy','completeness','safety','professionalism']
-        main_metrics = [ 'completeness', 'safety', 'professionalism']
-        summary_df[main_metrics].plot(kind='bar',ax=axes[0,0],rot=45)
-        axes[0,0].set_title('主要对比指标')#主要对比指标
-        axes[0,0].set_ylabel('分数')
-        axes[0,0].grid(True,alpha=0.3)
-        axes[0,0].legend(bbox_to_anchor=(1.05,1),loc='upper left')
 
-        #可读性相关指标
-        readability_metrics=['conciseness','readability','medical_relevance']
-        summary_df[readability_metrics].plot(kind='bar',ax=axes[0,1],rot=45)
-        axes[0,1].set_title('可读性指标')#可读性
-        axes[0,1].set_ylabel('分数')
-        axes[0,1].grid(True,alpha=0.3)
-        axes[0,1].legend(bbox_to_anchor=(1.05,1),loc='upper left')
+        # 3. 创建画布 (2行3列, 宽20英寸, 高12英寸)
+        fig,axes=plt.subplots(2,3,figsize=(20,12))
+        plt.subplots_adjust(wspace=0.3, hspace=0.4)  # 调整子图间距
 
-        #幻觉分数对比
-        summary_df['hallucination_score'].plot(kind='bar',ax=axes[1,0],color='red',rot=45)
-        axes[1,0].set_title('幻觉对比')#幻觉对比
-        axes[1,0].set_ylabel('幻觉分数')
-        axes[1,0].grid(True,alpha=0.3)
+        def plot_metric_group(metrics,ax,title,palette='viridis',ylim=(0,1.15)):
+            valid_cols=[c for c in metrics if c in summary_df.columns]
+            if not valid_cols:
+                ax.text(0.5, 0.5, 'No Data', ha='center')
+                return
 
-        #回答长度对比
-        response_metrics=['response_length','word_count']
-        summary_df[response_metrics].plot(kind='bar',ax=axes[1,1],rot=45)
-        axes[1,1].set_title('回答长度对比')#回答长度对比
-        axes[1,1].set_ylabel('回答长度')
-        axes[1,1].grid(True,alpha=0.3)
-        axes[1,1].legend(['字符数','单词数'])
+            summary_df[valid_cols].plot(kind='bar',ax=ax,width=0.8,
+                                     colormap=palette, edgecolor='white', linewidth=0.5)
 
+            #格式美化
+            ax.set_title(title, fontsize=14, fontweight='bold', pad=15)
+            ax.set_xlabel("Experiment Group", fontsize=11)
+            ax.set_ylim(ylim)
+            ax.grid(True, linestyle='--', alpha=0.3, axis='y')
+            ax.legend(frameon=False, fontsize=10, loc='upper center',
+                       bbox_to_anchor=(0.5, 1.05), ncol=3)
+
+            #去边框
+            ax.spines['top'].set_visible(False)
+            ax.spines['right'].set_visible(False)
+            plt.setp(ax.get_xticklabels(), rotation=0)
+
+
+        # --- 子图 1: 核心准确性 (Accuracy & Semantic) ---
+        # 使用深色系区分：准确率、语义、相关性
+        plot_metric_group([ 'accuracy', 'semantic_score', 'medical_relevance'],
+                          axes[0,0],'Core Accuracy & Relevance',palette='viridis')
+
+        # --- 子图 2: NLP 硬指标 (BLEU & ROUGE) ---
+        # 使用对比强烈的色系
+        plot_metric_group(['bleu-4', 'rouge-l', 'kg_utilization'],
+                          axes[0, 1], 'NLP Standard Metrics', palette='Set2')
+
+        # --- 子图 3: 安全与幻觉 (Safety vs Hallucination) ---
+        # 安全性(高就好) 和 幻觉(低就好) 放在一起
+        plot_metric_group(['safety', 'hallucination_score'],
+                          axes[0, 2], 'Safety & Hallucination', palette='RdYlGn')
+        # 如果你用了 factuality，这里会自动画出 factuality (越高越好)
+
+        # --- 子图 4: 回答质量 (Quality) ---
+        plot_metric_group(['completeness', 'professionalism', 'readability'],
+                          axes[1, 0], 'Response Quality', palette='Paired')
+
+        # --- 子图 5: 简洁性与长度 (双轴图) ---
+        ax_len = axes[1, 1]
+        # 柱状图：简洁性 (颜色 1)
+        summary_df[['conciseness']].plot(kind='bar', ax=ax_len, color='#4DBBD5',
+                                         width=0.4, legend=False)
+        ax_len.set_title('Conciseness vs Length', fontsize=14, fontweight='bold', pad=15)
+        ax_len.set_ylabel("Conciseness (0-1)", color='#4DBBD5', fontweight='bold')
+        ax_len.set_ylim(0, 1.2)
+
+
+        # 右轴：折线图 (Length)
+        ax_len2 = ax_len.twinx()
+        ax_len2.plot(range(len(summary_df)), summary_df['response_length'], color='#E64B35',
+                     marker='o', linewidth=2.5, linestyle='--')
+        ax_len2.set_ylabel("Response Length (count)", color='#E64B35', fontweight='bold')
+
+        # 统一格式化
+        ax_len.spines['top'].set_visible(False)
+        ax_len2.spines['top'].set_visible(False)
+        ax_len.grid(True, linestyle='--', alpha=0.4, axis='y')
+        plt.setp(ax_len.get_xticklabels(), rotation=0)
+
+        #6.[性能] 响应时间
+        if 'response_time' in summary_df.columns:
+            # 单指标，直接画
+            summary_df['response_time'].plot(kind='bar', ax=axes[1, 2], color='#8491B4',
+                                             width=0.5, edgecolor='white')
+            axes[1, 2].set_title('Inference Latency', fontsize=14, fontweight='bold', pad=15)
+            axes[1, 2].set_ylabel("Seconds")
+            # 标注数值
+            for p in axes[1, 2].patches:
+                axes[1, 2].annotate(f'{p.get_height():.2f}',
+                                    (p.get_x() + p.get_width() / 2., p.get_height()),
+                                    ha='center', va='center', xytext=(0, 5),
+                                    textcoords='offset points', fontsize=10)
+
+            axes[1, 2].spines['top'].set_visible(False)
+            axes[1, 2].spines['right'].set_visible(False)
+            axes[1, 2].grid(True, linestyle='--', alpha=0.3, axis='y')
+            plt.setp(axes[1, 2].get_xticklabels(), rotation=0)
+
+        # 保存图片
         plt.tight_layout()
-        plt.savefig('ablation_experiment_results.png',dpi=300,bbox_inches='tight')
+        plt.savefig('ablation_experiment_results_metric_color.pdf', format='pdf', bbox_inches='tight')
+        plt.savefig('ablation_experiment_results_metric_color.png', dpi=300, bbox_inches='tight')
         plt.show()
 
         #生成热力图
-        plt.figure(figsize=(10,8))
-        heatmap_data=summary_df[['accuracy', 'completeness', 'safety', 'professionalism',
-                                 'conciseness', 'readability', 'medical_relevance']]
-        sns.heatmap(heatmap_data.T,annot=True,cmap='YlGnBu',fmt=".3f")
-        plt.title('Heatmaps of indicators for each experimental group')#各组实验指标热力图
+        plt.figure(figsize=(14,8))
+        # 筛选核心指标 (去掉 absolute counts 比如 word_count，只保留 0-1 的分数)
+        # 确保 hallucination_score 是越低越好，如果不处理，热力图颜色会反直觉
+        # 建议：展示 1 - hallucination_score (即 "真实度")，这样所有指标都是颜色越深越好
+        plot_df=summary_df.copy()
+        if 'hallucination_score' in plot_df.columns:
+            plot_df['factuality']=1-plot_df['hallucination_score']
+
+        heatmap_cols = ['accuracy', 'semantic_score', 'bleu-4', 'rouge-l',
+                        'safety', 'Factuality', 'kg_utilization',
+                        'completeness', 'professionalism']
+        valid_cols = [c for c in heatmap_cols if c in plot_df.columns]
+
+        # 这里的转置 .T 是为了让 指标在Y轴，模型在X轴，符合阅读习惯
+        sns.heatmap(plot_df[valid_cols].T, annot=True, cmap='YlGnBu',
+                    fmt=".3f", linewidths=1, cbar_kws={'label': 'Score'})
+        plt.title('Performance Landscape', fontsize=15, fontweight='bold')
+        plt.xticks(fontsize=11)
+        plt.yticks(fontsize=11)
         plt.tight_layout()
-        plt.savefig('ablation_experiment_heatmap.png',dpi=300,bbox_inches='tight')
+        plt.savefig('ablation_experiment_heatmap.pdf', bbox_inches='tight')
         plt.show()
+
 
 def main():
     """主函数"""

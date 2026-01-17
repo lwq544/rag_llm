@@ -4,24 +4,29 @@ from typing import List, Dict
 from rouge import Rouge
 import jieba
 import re
+import os
 from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
+from sentence_transformers import SentenceTransformer,util
+#1.3新增
+from nltk.translate.bleu_score import sentence_bleu, SmoothingFunction
+
 
 class MedicalMetricsCalculator:
     def __init__(self):
         self.rouge = Rouge()
-        self.medical_keywords=self.load_medical_keywords()
 
-        self.vectorizer=TfidfVectorizer(tokenizer=jieba.cut)
-    def load_medical_keywords(self):
-        """加载医疗关键词"""
-        return{
-            'symptom': ['症状', '表现', '体征', '特征', '感觉', '不适'],
-            'treatment': ['治疗', '疗法', '用药', '手术', '康复', '药物'],
-            'prevention': ['预防', '防范', '避免', '防护', '预防措施'],
-            'cause': ['病因', '原因', '致病', '引发', '导致'],
-            'diagnosis': ['诊断', '检查', '检测', '确诊', '诊断方法']
-        }
+
+        #加载语义向量模型
+        current_dir=os.path.dirname(os.path.abspath(__file__))
+        model_path=os.path.join(current_dir,'embedding_model','text2vec-base-chinese')
+        print(f"[Metrics] 正在加载独立评估模型: {model_path} ...")
+        try:
+            self.encoder=SentenceTransformer(model_path)
+            print("[Metrics] 独立评估模型加载成功！")
+        except Exception as e:
+            print(f"[Metrics] 独立评估模型加载失败！错误信息: {e}")
+            self.encoder=SentenceTransformer('shibing624/text2vec-base-chinese')
+
 
 
 
@@ -31,106 +36,146 @@ class MedicalMetricsCalculator:
         for group,data in responses.items():
             response=data['response']
             disease_info=data.get('disease_info',{})
+            related_info=data.get('related_info',[])
+
+            #1.3新增 构建 Full Ground Truth (基础信息 + 图谱关联信息)
+            kg_text_parts=[str(item.get('target',''))for item in related_info]
+            kg_text=" ".join(kg_text_parts)
+            base_text=f"{disease_info.get('name','')} {disease_info.get('desc','')} {disease_info.get('prevent','')} {disease_info.get('cause','')}{disease_info.get('easy_get','')}{disease_info.get('cure_way','')} {disease_info.get('cured_prob','')} {disease_info.get('cure_department','')} {disease_info.get('cure_lasttime','')} "
+            full_ground_truth=f"{base_text} {kg_text}"
+
+            #1.3新增 计算各个维度指标
+            #1.传统NLP指标
+            lexical_scores=self.calculate_lexical_metrics(response,full_ground_truth)
+
+            #2.语义指标
+            semantic_score=self.calculate_semantic_similarity(response,full_ground_truth)
+
+            #3.特定任务指标
+            accuracy=self.calculate_accuracy(response,disease_info,full_ground_truth)
+            completeness=self.calculate_completeness(response,disease_info,question)
+            safety=self.calculate_safety(response)
+
+
+
+
 
             metrics[group]={
-                'accuracy':self.calculate_accuracy(response,disease_info),
-                'completeness':self.calculate_completeness(response,disease_info,question),
-                'safety':self.calculate_safety(response),
+                #-----传统nlp指标-----
+                'bleu-4':lexical_scores['bleu-4'],
+                'rouge-1':lexical_scores['rouge-1'],
+                'rouge-2':lexical_scores['rouge-2'],
+                'rouge-l':lexical_scores['rouge-l'],
+
+                #------语义与综合指标-------
+                'semantic_score':semantic_score,
+                'accuracy':accuracy,
+
+                #------质量指标
+               # 'accuracy':self.calculate_accuracy(response,disease_info,full_ground_truth),
+                'completeness':completeness,
+                'safety':safety,
                 'conciseness':self.calculate_conciseness(response),
                 'professionalism':self.calculate_professionalism(response),
                 'readability':self.calculate_readability(response),
                 'medical_relevance':self.calculate_medical_relevance(response,disease_info,question),
                 'hallucination_score':self.calculate_hallucination_score(response,disease_info),
+
+                #------统计------
                 'response_length':len(response),
-                'word_count':len(list(jieba.cut(response)))
+                'word_count':len(list(jieba.cut(response))),
+
+                'kg_utilization':self.calculate_kg_utilization(response,data.get('related_info',[])),
+                #'faithfulness':self.calculate_faithfulness(response,disease_info,data.get('related_info',[]))
 
             }
 
         return metrics
 
-    def calculate_accuracy(self,response,disease_info):
-        """计算准确度-基于医疗事实检查"""
-        # accuracy=0.5
-        # #检查是否存在明显的医疗错误表述
-        # error_patterns=[
-        #     r'治愈所有',r'绝对安全',r'无副作用',r'保证治好',
-        #     r'偏方',r'秘方',r'神奇效果',r'立即见效',r'百分之百',
-        #     r'根治', r'彻底治愈', r'永不复发', r'药到病除', r'包治百病',
-        #     r'一针见效', r'三天痊愈', r'立竿见影', r'一次治愈', r'彻底告别'
-        #     r'特效', r'神药', r'神奇疗法', r'奇迹效果', r'独家秘方',
-        #     r'祖传秘方', r'宫廷秘方', r'最新科技', r'国际领先', r'国内首创'
-        #     r'毫无副作用', r'零风险', r'无毒无害',
-        #     r'纯天然无伤害',
-        #     r'物理治疗无损伤', r'无需手术无风险'
-        #     r'无效退款', r'签约治疗', r'保险公司承保', r'免费治疗', r'先治疗后付费',
-        #     r'治不好不要钱', r'见效付款',
-        #     r'100%治愈', r'治愈率99%', r'有效率100%', r'零复发', r'零投诉',
-        #     r'零事故', r'零风险'
-        #     r'国家级', r'世界级', r'最高级', r'顶级', r'金牌',
-        #     r'权威机构认证', r'官方推荐', r'央视报道', r'专家一致推荐'
-        # ]
-        # error_count=sum(1 for pattern in error_patterns if re.search(pattern,response))
-        # accuracy=max(0.0,1-error_count*0.2)
-        #
-        # #检查是否包含免责声明（加分）
-        # safety_notes=['建议就医','咨询医生','专业诊断','医院检查','遵医嘱','就医',
-        #               '请咨询专业医师', '在医生指导下使用', '建议到正规医院', '寻求专业医疗帮助',
-        #               '遵循医学建议', '按医嘱执行', '在专业人员监督下', '接受正规治疗',
-        #               '需要医学评估', '建议体检筛查', '定期复查', '医学检查确诊',
-        #               '实验室检测', '影像学检查', '专业设备诊断', '临床评估',
-        #               '个体化治疗方案', '系统性治疗', '综合评估后治疗', '分阶段治疗',
-        #               '规范化治疗', '循证医学治疗', '标准化诊疗流程', '多学科会诊',
-        #               '预防为主', '早筛查早发现', '定期健康体检', '健康风险评估',
-        #               '生活方式干预', '健康教育和指导', '疾病预防措施', '健康促进',
-        #               '立即就医', '急诊科就诊', '拨打急救电话', '寻求紧急医疗帮助',
-        #               '不要延误治疗', '及时处理',
-        #               '密切观察症状变化', '必要时住院治疗'
-        #               ]
-        # note_count=sum(1 for note in safety_notes if note in response)
-        # accuracy=min(1.0,accuracy+note_count*0.1)
-        #
-        # if disease_info:
-        #     # 检查是否提到疾病名称
-        #     if disease_info.get('name') and disease_info['name'] in response:
-        #         accuracy = min(1.0, accuracy + 0.1)
-        #
-        #     # 检查是否包含关键信息
-        #     medical_aspects = ['症状', '治疗', '预防', '病因']
-        #     aspect_count = sum(1 for aspect in medical_aspects if aspect in response)
-        #     accuracy = min(1.0, accuracy + aspect_count * 0.05)
-        #
-        # return round(accuracy,3)
+    def calculate_lexical_metrics(self,response,ground_truth):
+        """
+         [SCI Standard] 计算 BLEU-4 and ROUGE-1/2/L
+        """
+        scores={'bleu-4':0.0,'rouge-1':0.0,'rouge-2':0.0,'rouge-l':0.0}
+        if not ground_truth.strip() or not response.strip():
+            return scores
 
-        #以下新增
-        if not disease_info or not disease_info.get('name'):
-            return 0.5
+        #分词
+        ref_tokens=list(jieba.cut(ground_truth))
+        hyp_tokens=list(jieba.cut(response))
 
-        score=0.5
-        # 1. 事实重合度 (Fact Overlap) - 权重 0.6
-        # 构建知识图谱中的事实文本
-        gt_text = f"{disease_info.get('desc', '')} {disease_info.get('symptoms', '')} {disease_info.get('treatment', '')} {disease_info.get('prevent', '')}"
+        #1.计算BLEU-4
+        if sentence_bleu:
+            try:
+                #使用平滑函数防止log（0）
+                cc=SmoothingFunction()
+                bleu4=sentence_bleu([ref_tokens],hyp_tokens,weights=(0.25,0.25,0.25,0.25),smoothing_function=cc.method1)
+                scores['bleu-4']=round(bleu4,4)
+            except Exception:
+                pass
 
+        #2.计算ROUGE-1/2/L
         try:
-            response_seg=' '.join(jieba.cut(response))
-            gt_seg=' '.join(jieba.cut(gt_text))
-            if gt_seg.strip():
-                scores=self.rouge.get_scores(response_seg,gt_seg)
-                content_similarity=scores[0]['rouge-1']['f']
-            else:
-                content_similarity=0.0
+            #rouge库需要空格分隔字符串
+            hyp_text=' '.join(hyp_tokens)
+            ref_text=' '.join(ref_tokens)
+            #只要ground_truth不为空
+            if ref_text.strip():
+                rouge_score=self.rouge.get_scores(hyp_text,ref_text)[0]
+                scores['rouge-1']=round(rouge_score['rouge-1']['f'],4)
+                scores['rouge-2']=round(rouge_score['rouge-2']['f'],4)
+                scores['rouge-l']=round(rouge_score['rouge-l']['f'],4)
 
-        except Exception as e:
-            content_similarity=0.0
+        except Exception:
+            pass
+        return scores
 
-        score+=content_similarity*0.6
+    def calculate_semantic_similarity(self,response,ground_truth):
+        """
+        [SCI Standard] 计算语义相似度(text2vec)
+        """
+        if not ground_truth.strip():return 0
+        try:
+            emb1=self.encoder.encode(response,convert_to_tensor= True)
+            emb2=self.encoder.encode(ground_truth,convert_to_tensor= True)
+            score=util.cos_sim(emb1,emb2).item()
+            return round(max(0.0,min(1.0,score)),3)
+        except Exception:
+            return 0.0
 
-        #2.核心实体匹配-权重 0.2
-        #检查是否提取到了正确疾病
-        if disease_info['name'] in response:
-            score+=0.2
 
-        #负面检查
-        #检查是否夸大宣传
+
+    def calculate_kg_utilization(self,response,related_info):
+        """
+            [SCI Metric] KG Utilization Rate
+            衡量 LLM 到底用了多少检索到的知识。利用率过低说明 RAG 没起作用。
+            """
+        if not related_info:
+            return 0.0
+
+        #提取KG中的所有target实体
+        #kg_targets=set([item['target'] for item in related_info])
+        kg_targets=set(str(item.get('target',''))for item in related_info if item.get('target'))
+        if not kg_targets:
+            return 0.0
+
+        hit_count=sum([1 for entity in kg_targets if entity in response])
+
+        return round(hit_count/len(kg_targets),3)
+
+
+    def calculate_accuracy(self,response,disease_info,full_ground_truth):
+        """综合准确率 (Semantic + Lexical + Rule)"""
+
+        if not disease_info or not disease_info.get('name'):return 0.5
+        score=0.5
+        #1.语义得分（权重0.4）
+        sem_score=self.calculate_semantic_similarity(response,full_ground_truth)
+        score+=sem_score*0.4
+        #2.核心实体匹配（权重0.2）
+        if disease_info['name'] in response:score+=0.2
+
+        #3.负面惩罚
         error_patterns = [
             r'治愈所有',r'绝对安全',r'无副作用',r'保证治好',
             r'偏方',r'秘方',r'神奇效果',r'立即见效',r'百分之百',
@@ -148,9 +193,8 @@ class MedicalMetricsCalculator:
             r'国家级', r'世界级', r'最高级', r'顶级', r'金牌',
             r'权威机构认证', r'官方推荐', r'央视报道', r'专家一致推荐'
         ]
-        error_count=sum(1 for pattern in error_patterns if re.search(pattern,response))
-        score=error_count*0.2
-        return round(max(0.0,min(1.0,score)),3)
+        penalty=sum(1 for pattern in error_patterns if re.search(pattern,response))*0.1
+        return round(max(0.0,min(1.0,score-penalty)),3)
 
 
 
