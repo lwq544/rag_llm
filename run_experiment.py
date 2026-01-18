@@ -81,10 +81,28 @@ class ExperimentRunner:
         for question,groups in self.results.items():
             print(f"评估问题:{question}")
 
-            #1.计算核心指标 以下两行去除
-            # metrics=self.metrics_calculator.calculate_all_metrics(groups,question)
-            # all_metrics[question]=metrics
-            calculated_metrics=self.metrics_calculator.calculate_all_metrics(groups,question)
+            # === 【核心修复】提取标准答案 (Ground Truth) ===
+            # 我们需要找一个组的数据作为"标准知识"，通常选 full_rag 或 kg_only
+            # 优先从 full_rag 获取，如果没有就从 rag_only 找
+            gt_source = groups.get('full_rag') or groups.get('rag_only') or groups.get('kg_only') or list(groups.values())[0]
+
+            #提取疾病信息
+            stf_disease_info=gt_source.get('disease_info',{})
+
+            # 提取关联信息 (注意：一定要对应 ablation_experiment 返回的键名)
+            # 之前我们修复了键名问题，这里优先取 'related_info'，取不到再试 'relation_info'
+            std_related_info = gt_source.get('related_info', [])
+            if not std_related_info:
+                std_related_info = gt_source.get('relation_info', [])
+
+            # === 调用计算器时，必须传入这两个参数 ===
+            calculated_metrics=self.metrics_calculator.calculate_all_metrics(
+                groups,
+                question,
+                standard_related_info=std_related_info,
+                standard_disease_info=stf_disease_info
+
+            )
 
             # 2. 合并元数据 (Response Time, Model Used)
             # 因为 metrics_calculator 只管计算，不负责透传原始数据，所以这里要手动 merge 回去

@@ -35,22 +35,26 @@ class MedicalRagEvaluator:
         self.safety_guard = SafetyGuard()
 
 
-        self.base_model=None
-        self.base_tokenizer=None
-        self.lora_model=None
-        self.lora_tokenizer= None
+        # self.base_model=None
+        # self.base_tokenizer=None
+        # self.lora_model=None
+        # self.lora_tokenizer= None
+        self.model=None
+        self.tokenizer=None
 
         #评估工具
         self.rouge = Rouge()
         self.load_models()
 
     def load_models(self):
-        """加载模型"""
-        print("正在加载模型和分词器，请稍候...")
+        """
+        【优化版加载逻辑】
+        只加载一个 LoRA 模型。
+        当需要 Base Model 时，通过 disable_adapter() 动态禁用 LoRA 权重。
+        """
 
-        #加载基础模型
-        if self.base_model is None :
-            print("正在加载基础模型，请稍候...")
+        if self.model is None :
+            print("正在加载模型 (LoRA 模式，将用于动态切换)...",flush=True)
             try:
                 self.base_model,self.base_tokenizer=FastLanguageModel.from_pretrained(
                     model_name="./base_model",

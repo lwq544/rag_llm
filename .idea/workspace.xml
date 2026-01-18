@@ -5,17 +5,11 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="ccfe8d5e-12fd-42f5-98e7-07267dcd94c3" name="更改" comment="增加了对比实验结果及可视化">
-      <change afterPath="$PROJECT_DIR$/fix_model.py" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/lora.py" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/rag_enhancer.py" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/test/gemini_copy.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/ablation_experiment.py" beforeDir="false" afterPath="$PROJECT_DIR$/ablation_experiment.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/embedding_model/paraphrase-multilingual-MiniLM-L12-v2" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/jieba_entity_extractor.py" beforeDir="false" afterPath="$PROJECT_DIR$/jieba_entity_extractor.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/metrics_calculator.py" beforeDir="false" afterPath="$PROJECT_DIR$/metrics_calculator.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/run_experiment.py" beforeDir="false" afterPath="$PROJECT_DIR$/run_experiment.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/test/download.py" beforeDir="false" afterPath="$PROJECT_DIR$/test/download.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/test/gemini_copy.py" beforeDir="false" afterPath="$PROJECT_DIR$/test/gemini_copy.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -42,6 +36,11 @@
     </option>
   </component>
   <component name="Git.Settings">
+    <option name="RECENT_BRANCH_BY_REPOSITORY">
+      <map>
+        <entry key="$PROJECT_DIR$" value="master" />
+      </map>
+    </option>
     <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
   </component>
   <component name="MarkdownSettingsMigration">
@@ -77,7 +76,7 @@
     "WebServerToolWindowPanel.toolwindow.show.date": "false",
     "WebServerToolWindowPanel.toolwindow.show.permissions": "false",
     "WebServerToolWindowPanel.toolwindow.show.size": "false",
-    "git-widget-placeholder": "master",
+    "git-widget-placeholder": "third",
     "last_opened_file_path": "E:/rag_llm/images",
     "node.js.detected.package.eslint": "true",
     "node.js.detected.package.tslint": "true",
@@ -256,7 +255,7 @@
       <workItem from="1767875268350" duration="429000" />
       <workItem from="1767876157050" duration="154000" />
       <workItem from="1767876324764" duration="33805000" />
-      <workItem from="1768388830520" duration="25046000" />
+      <workItem from="1768388830520" duration="33523000" />
     </task>
     <task id="LOCAL-00001" summary="增加了对比实验结果及可视化">
       <option name="closed" value="true" />
@@ -266,7 +265,15 @@
       <option name="project" value="LOCAL" />
       <updated>1765718181843</updated>
     </task>
-    <option name="localTasksCounter" value="2" />
+    <task id="LOCAL-00002" summary="增加了对比实验结果及可视化">
+      <option name="closed" value="true" />
+      <created>1768654682404</created>
+      <option name="number" value="00002" />
+      <option name="presentableId" value="LOCAL-00002" />
+      <option name="project" value="LOCAL" />
+      <updated>1768654682404</updated>
+    </task>
+    <option name="localTasksCounter" value="3" />
     <servers />
   </component>
   <component name="TypeScriptGeneratedFilesManager">
@@ -282,7 +289,7 @@
     <SUITE FILE_PATH="coverage/rag_llm$streamlit_ui.coverage" NAME="streamlit_ui 覆盖结果" MODIFIED="1741873486425" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="true" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
     <SUITE FILE_PATH="coverage/rag_llm$graphrag_llm.coverage" NAME="graphrag_llm 覆盖结果" MODIFIED="1741411502263" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="true" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
     <SUITE FILE_PATH="coverage/rag_llm$fix_model.coverage" NAME="fix_model 覆盖结果" MODIFIED="1768478496664" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="true" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
-    <SUITE FILE_PATH="coverage/rag_llm$run_experiment.coverage" NAME="run_experiment 覆盖结果" MODIFIED="1768650765838" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="true" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
+    <SUITE FILE_PATH="coverage/rag_llm$run_experiment.coverage" NAME="run_experiment 覆盖结果" MODIFIED="1768660711368" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="true" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
     <SUITE FILE_PATH="coverage/rag_llm$ollama_test.coverage" NAME="ollama_test 覆盖结果" MODIFIED="1742740596871" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="true" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$/test" />
     <SUITE FILE_PATH="coverage/rag_llm$graphrag_deepseek.coverage" NAME="graphrag_deepseek 覆盖结果" MODIFIED="1741444775306" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="true" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
     <SUITE FILE_PATH="coverage/rag_llm$rag_enhancer.coverage" NAME="rag_enhancer 覆盖结果" MODIFIED="1767360788860" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="true" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />

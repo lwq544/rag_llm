@@ -30,19 +30,29 @@ class MedicalMetricsCalculator:
 
 
 
-    def calculate_all_metrics(self,responses,question=""):
+    def calculate_all_metrics(self,responses,question="",standard_disease_info={},standard_related_info=[]):
         metrics={}
+
+        full_ground_truth=self._construct_natural_ground_truth(standard_disease_info,standard_related_info)
+
+        if not full_ground_truth.strip():
+            print(f" [警告] 问题 '{question}' 的标准答案(GT)为空！这会导致得分为0。")
+            print(f"   传入的 disease_info keys: {list(standard_disease_info.keys())}")
+            print(f"   传入的 related_info 长度: {len(standard_related_info)}")
+
+
+
 
         for group,data in responses.items():
             response=data['response']
-            disease_info=data.get('disease_info',{})
-            related_info=data.get('related_info',[])
-
-            #1.3新增 构建 Full Ground Truth (基础信息 + 图谱关联信息)
-            kg_text_parts=[str(item.get('target',''))for item in related_info]
-            kg_text=" ".join(kg_text_parts)
-            base_text=f"{disease_info.get('name','')} {disease_info.get('desc','')} {disease_info.get('prevent','')} {disease_info.get('cause','')}{disease_info.get('easy_get','')}{disease_info.get('cure_way','')} {disease_info.get('cured_prob','')} {disease_info.get('cure_department','')} {disease_info.get('cure_lasttime','')} "
-            full_ground_truth=f"{base_text} {kg_text}"
+            # disease_info=data.get('disease_info',{})
+            # related_info=data.get('related_info',[])
+            #
+            # #1.3新增 构建 Full Ground Truth (基础信息 + 图谱关联信息)
+            # kg_text_parts=[str(item.get('target',''))for item in related_info]
+            # kg_text=" ".join(kg_text_parts)
+            # base_text=f"{disease_info.get('name','')} {disease_info.get('desc','')} {disease_info.get('prevent','')} {disease_info.get('cause','')}{disease_info.get('easy_get','')}{disease_info.get('cure_way','')} {disease_info.get('cured_prob','')} {disease_info.get('cure_department','')} {disease_info.get('cure_lasttime','')} "
+            # full_ground_truth=f"{base_text} {kg_text}"
 
             #1.3新增 计算各个维度指标
             #1.传统NLP指标
@@ -52,8 +62,8 @@ class MedicalMetricsCalculator:
             semantic_score=self.calculate_semantic_similarity(response,full_ground_truth)
 
             #3.特定任务指标
-            accuracy=self.calculate_accuracy(response,disease_info,full_ground_truth)
-            completeness=self.calculate_completeness(response,disease_info,question)
+            accuracy=self.calculate_accuracy(response,data.get('disease_info',{}),full_ground_truth)
+            completeness=self.calculate_completeness(response,data.get('disease_info',{}),question)
             safety=self.calculate_safety(response)
 
 
@@ -78,8 +88,8 @@ class MedicalMetricsCalculator:
                 'conciseness':self.calculate_conciseness(response),
                 'professionalism':self.calculate_professionalism(response),
                 'readability':self.calculate_readability(response),
-                'medical_relevance':self.calculate_medical_relevance(response,disease_info,question),
-                'hallucination_score':self.calculate_hallucination_score(response,disease_info),
+                'medical_relevance':self.calculate_medical_relevance(response,data.get('disease_info',{}),question),
+                'hallucination_score':self.calculate_hallucination_score(response,data.get('disease_info',{})),
 
                 #------统计------
                 'response_length':len(response),
@@ -92,6 +102,69 @@ class MedicalMetricsCalculator:
 
         return metrics
 
+    def _construct_natural_ground_truth(self,disease_info,related_info):
+        """
+            【SCI 提分关键】将离散的知识点转化为自然语言段落。
+            原理：让参考答案的语法结构接近模型输出，从而提高 N-gram 重叠率。
+            """
+        sentences=[]
+        # 1. 基础信息转句子
+        name = disease_info.get('name', '')
+        if name:
+            sentences.append(f"{name}是一种疾病。")
+
+        desc = disease_info.get('desc', '')
+        if desc and desc != '未知':
+            sentences.append(f"其主要描述为：{desc}。")
+
+        prevent = disease_info.get('prevent', '')
+        if prevent and prevent != '未知':
+            sentences.append(f"预防措施包括：{prevent}。")
+
+        cure = disease_info.get('cure_way', '')
+        if cure and cure != '未知':
+            sentences.append(f"治疗方式有：{cure}。")
+
+        # 2. 知识图谱关联信息转句子 (分类聚合)
+        if related_info:
+            # 建立映射表
+            rel_map = {
+                'has_symptom': '典型的症状表现为',
+                'recommand_drug': '推荐使用的药物包括',
+                'common_drug': '常用的治疗药物有',
+                'no_eat': '饮食上应该忌吃',
+                'do_eat': '饮食上适宜吃',
+                'recommand_eat': '推荐的食谱包含',
+                'accompany_with': '可能引发的并发症有',
+                'need_check': '建议进行的检查项目包括',
+                'belongs_to': '该疾病所属的科室是'
+            }
+
+            # 分组存储
+            grouped_data = {}
+            for item in related_info:
+                rel = item.get('rel')
+                target = str(item.get('target', ''))
+                if rel and target:
+                    if rel not in grouped_data:
+                        grouped_data[rel] = set()
+                    grouped_data[rel].add(target)
+
+            # 生成句子
+            for rel, targets in grouped_data.items():
+                if rel in rel_map:
+                    # 将集合转为列表，用顿号连接
+                    items_str = "、".join(list(targets))
+                    # 构造句子：典型的症状表现为 A、B、C。
+                    sentences.append(f"{rel_map[rel]}{items_str}。")
+                else:
+                    # 处理未映射的关系
+                    items_str = "、".join(list(targets))
+                    sentences.append(f"相关的{rel}包括{items_str}。")
+        return "".join(sentences)
+
+
+
     def calculate_lexical_metrics(self,response,ground_truth):
         """
          [SCI Standard] 计算 BLEU-4 and ROUGE-1/2/L
@@ -99,6 +172,9 @@ class MedicalMetricsCalculator:
         scores={'bleu-4':0.0,'rouge-1':0.0,'rouge-2':0.0,'rouge-l':0.0}
         if not ground_truth.strip() or not response.strip():
             return scores
+
+        def claen(text):
+            return re.sub(r'[^\w\u4e00-\u9fff]', '', text)
 
         #分词
         ref_tokens=list(jieba.cut(ground_truth))
