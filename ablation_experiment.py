@@ -56,77 +56,61 @@ class MedicalRagEvaluator:
         if self.model is None :
             print("正在加载模型 (LoRA 模式，将用于动态切换)...",flush=True)
             try:
-                self.base_model,self.base_tokenizer=FastLanguageModel.from_pretrained(
-                    model_name="./base_model",
+                # 1. 尝试加载微调后的 LoRA 适配器
+                # Unsloth 会自动加载底座模型并挂载 Adapter
+                self.model,self.tokenizer=FastLanguageModel.from_pretrained(
+                    model_name="./fine-tuned-model",
                     max_seq_length=4096,
                     dtype=None,
                     device_map="auto",
                     load_in_4bit=True,
                 )
-                self.base_model=FastLanguageModel.for_inference(self.base_model)
-                print("基础模型加载完成")
+
+                print("LoRA模型加载完成")
             except Exception as e:
-                print(f"加载基础模型失败,尝试从HF加载：{str(e)}")
-                self.base_model, self.base_tokenizer = FastLanguageModel.from_pretrained(
-                    model_name="unsloth/DeepSeek-R1-Distill-Qwen-14B",
-                    max_seq_length=4096,
-                    dtype=torch.float16,
-                    load_in_4bit=True,
-                )
-                self.base_model = FastLanguageModel.for_inference(self.base_model)
-                print("从HF加载基础模型完成")
+                print(f"警告：加载 LoRA 模型失败: {e}")
+                print("尝试降级加载原始基础模型 (unsloth/DeepSeek-R1-Distill-Qwen-14B)...")
+                try:
+                    self.model, self.tokenizer = FastLanguageModel.from_pretrained(
+                        model_name="unsloth/DeepSeek-R1-Distill-Qwen-14B",
+                        max_seq_length=4096,
+                        dtype=torch.float16,
+                        load_in_4bit=True,
+                    )
 
-        if self.lora_model is None :
-            print("正在加载微调模型，请稍候...")
-            try:
-                self.lora_model,self.lora_tokenizer=FastLanguageModel.from_pretrained(
-                    model_name="./fine-tuned-model",
-                    max_seq_length=4096,
-                    dtype=torch.float16,
-                    device_map="auto",
-                    load_in_4bit=True,
-                )
-                self.lora_model=FastLanguageModel.for_inference(self.lora_model)
-                print("微调模型加载完成")
-            except Exception as e:
-                print(f"加载微调模型失败,降级使用基础模型：{str(e)}")
-                self.lora_model, self.lora_tokenizer =self.base_model,self.base_tokenizer
+                    print("基础模型加载成功（无 LoRA）")
+                except Exception as e2:
+                    raise RuntimeError(f"致命错误：模型完全加载失败。{e2}")
 
-        chatml_template = (
-            "{% if not add_generation_prompt is defined %}"
-            "{% set add_generation_prompt = false %}"
-            "{% endif %}"
-            "{% for message in messages %}"
-            "{{'<|im_start|>' + message['role'] + '\n' + message['content'] + '<|im_end|>' + '\n'}}"
-            "{% endfor %}"
-            "{% if add_generation_prompt %}"
-            "{{ '<|im_start|>assistant\n' }}"
-            "{% endif %}"
-        )
+            #2.开启推理加速
+            FastLanguageModel.for_inference(self.model)
+            #3.强制修复chat template
+            chatml_template = (
+                "{% if not add_generation_prompt is defined %}"
+                "{% set add_generation_prompt = false %}"
+                "{% endif %}"
+                "{% for message in messages %}"
+                "{{'<|im_start|>' + message['role'] + '\n' + message['content'] + '<|im_end|>' + '\n'}}"
+                "{% endfor %}"
+                "{% if add_generation_prompt %}"
+                "{{ '<|im_start|>assistant\n' }}"
+                "{% endif %}"
+            )
+            self.tokenizer.chat_template = chatml_template
 
-        # 强制应用到 base_tokenizer
-        if self.base_tokenizer:
-            self.base_tokenizer.chat_template = chatml_template
-            # 确保 pad_token 设置正确，防止生成无限长
-            if self.base_tokenizer.pad_token_id is None:
-                self.base_tokenizer.pad_token_id = self.base_tokenizer.eos_token_id
+            #4.修复Pad Token 防止无限生成
+            if self.tokenizer.pad_token_id is None:
+                self.tokenizer.pad_token_id = self.tokenizer.eos_token_id
 
-        # 强制应用到 lora_tokenizer
-        if self.lora_tokenizer:
-            self.lora_tokenizer.chat_template = chatml_template
-            if self.lora_tokenizer.pad_token_id is None:
-                self.lora_tokenizer.pad_token_id = self.lora_tokenizer.eos_token_id
+            print("模型与分词器初始化完成。")
 
-        print(" 已强制将 Tokenizer 模板修复为 ChatML 格式")
+
 
     def _simple_llm_call(self,prompt):
         """ 包装 LLM 生成函数，供 EntityExtractor 使用 (Few-shot NER) """
-        if self.base_model is None:
-            self.load_models()
+        # 这里直接用 Base Model 模式比较合适，或者 LoRA 也可以
+        # 为了简单，直接调用 base_model 生成逻辑
         return self.generate_response_with_base_model(prompt)
-
-
-
 
 
     def build_rag_prompt_with_chatml(self,messages,user_input,related_info,disease_info):
@@ -136,17 +120,20 @@ class MedicalRagEvaluator:
         """
         context_parts=[]
         target_disease = disease_info.get('name', '该疾病') if disease_info else '该疾病'
+
+        # --- 【这里加回 safe_cut 逻辑】 ---
+        # 定义一个简单的 lambda 函数，或者直接在下面切片
+        cut = lambda text: str(text)[:500] + "..." if len(str(text)) > 500 else str(text)
+
         #1.处理disease_info 基础档案---节点属性
         if disease_info:
-            def safe_cut(text):
-                return str(text)[:300]+"..." if len(str(text)) > 300 else str(text)
 
             name=disease_info.get('name','未知疾病')
-            desc=disease_info.get('desc','暂无描述')
-            prevent=disease_info.get('prevent','暂无预防措施')
-            cause=disease_info.get('cause','暂无病因信息')
+            desc=cut(disease_info.get('desc','暂无描述'))
+            prevent=cut(disease_info.get('prevent','暂无预防措施'))
+            cause=cut(disease_info.get('cause','暂无病因信息'))
             #get_prob=disease_info.get('get_prob','')
-            cure_way=disease_info.get('cure_way','暂无治疗方案')
+            cure_way=cut(disease_info.get('cure_way','暂无治疗方案'))
             cured_prob=disease_info.get('cured_prob','暂无治愈概率信息')
             easy_get=disease_info.get('easy_get','暂无易感人群信息')
             cure_lasttime=disease_info.get('cure_lasttime','暂无治疗周期信息')
@@ -164,7 +151,7 @@ class MedicalRagEvaluator:
             )
 
             context_parts.append(basic_info_str)
-        ##智能聚合
+
 
 
         #2.处理related_info 关联信息---边属性
@@ -183,6 +170,7 @@ class MedicalRagEvaluator:
 
             #使用字典进行分类聚合
             grouped_data={}
+            seen_targets={}
             for row in related_info:
                 rel_type=row.get('rel')
                 target=row.get('target')
@@ -190,11 +178,15 @@ class MedicalRagEvaluator:
                 human_rel=rel_mapping.get(rel_type,rel_type)
 
                 if human_rel not in grouped_data:
-                    grouped_data[human_rel]=set()  # 用集合去重
-                grouped_data[human_rel].add(target)
+                    grouped_data[human_rel]=[]
+                    seen_targets[human_rel]=set()
+
+                if target not in seen_targets[human_rel]:
+                    grouped_data[human_rel].append(target)
+                    seen_targets[human_rel].add(target)
 
             # 限制每个分类下的条目数量（防止食谱太多刷屏）
-            MAX_ITEMS_PER_CATEGORY = 6
+            MAX_ITEMS_PER_CATEGORY = 10
 
             formatted_lines = []
             for rel_name, items in grouped_data.items():
@@ -213,17 +205,27 @@ class MedicalRagEvaluator:
         background_knowledge="\n".join(context_parts)
         #使用适用于Deepseek-R1的提示风格
 
-        system_prompt=f"""你是一名严谨的医疗智能助手。你的任务是根据下方的【背景知识】回答用户问题。
+        system_prompt=f"""你是一名专业、严谨且富有同理心的医疗智能助手。你的核心任务是基于【背景知识】和专业的医学储备，解答用户关于疾病 **{target_disease}** 的疑问。
 
-    ### 严格约束(必须遵守)：
-    1. **针对性回答**：用户问什么就答什么。问“饮食”就只答饮食，问“传染”就只答传染。**严禁**答非所问。
-    2. **禁止套话**：**严禁**使用“病情分析”、“指导意见”、“以上是对xxx的建议”等网络问答模版。
-    3. **风格要求**：回答要简洁、专业、客观，不要像机器人一样啰嗦,分点作答，语言通俗。
-    4. **拒绝误导**：如果背景知识中没有相关信息，请直接说明“资料库中暂无相关数据”，不要编造。
-    5.**必须点题**：回答的第一句话必须包含疾病名称“{target_disease}”以及用户问题中的核心关键词。
-    6. **极度简洁**：只回答最核心的3-4点信息，去除废话。
-    7. **字数限制**：将回答严格控制在350字以内。
-    
+# Context
+当前讨论的核心疾病为：**{target_disease}**。
+请确保你的所有回答都紧扣该疾病的上下文，不要偏题。
+
+# Constraints (必须严格遵守)
+1.  **知识引用优先级**：
+    * **首选**：直接依据提供的【背景知识】回答。
+    * **补充**：当背景知识不完整时，利用你的专业医学知识进行补充。
+    * **冲突处理**：如果【背景知识】与公认的医学常识存在严重事实冲突，请忽略该部分背景知识，并以公认医学常识为准，同时在回答中委婉指出。
+
+2.  **回答原则**：
+    * **紧扣主题**：所有回答必须围绕“{target_disease}”展开。如果用户的问题指代不明（如“这怎么治？”），请在回答开头明确你正在讨论的是“{target_disease}”。
+    * **逻辑结构**：使用 Markdown 格式（如加粗、列表）分点作答，确保逻辑清晰，易于阅读。
+    * **诚实原则**：如果背景知识和你的知识库都无法回答用户的问题，请明确告知“现有资料不足，无法回答”，严禁编造信息。
+
+3.  **语气与安全**：
+    * **客观冷静**：保持客观、理性，避免情绪化表达。
+    * **合规免责**：你的回答仅用于医疗信息咨询，在涉及具体用药或治疗方案时，必须在结尾补充：“建议您咨询专业医生以获取个性化医疗建议。”
+
     ---
     背景知识：{background_knowledge}
     ---  
@@ -234,8 +236,8 @@ class MedicalRagEvaluator:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_input}
         ]
-        tokenizer=self.lora_tokenizer if self.lora_tokenizer else self.base_tokenizer
-        final_prompt=tokenizer.apply_chat_template(
+
+        final_prompt=self.tokenizer.apply_chat_template(
             chat_messages,
             tokenize=False,
             add_generation_prompt=True
@@ -253,8 +255,8 @@ class MedicalRagEvaluator:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_input}
         ]
-        tokenizer=self.lora_tokenizer if self.lora_tokenizer else self.base_tokenizer
-        final_prompt=tokenizer.apply_chat_template(
+
+        final_prompt=self.tokenizer.apply_chat_template(
             chat_messages,
             tokenize=False,
             add_generation_prompt=True
@@ -265,17 +267,24 @@ class MedicalRagEvaluator:
 
 
     def generate_response_with_base_model(self,prompt):
-        """使用基础模型生成响应"""
-        if self.base_model is None:self.load_models()
-        return self._generate(self.base_model,self.base_tokenizer,prompt,temp=0.7)
+        """
+        【动态切换核心】使用 Base Model 生成。
+        通过 disable_adapter() 临时禁用 LoRA，模拟基础模型。
+        """
+        if self.model is None:self.load_models()
+        # 使用上下文管理器临时禁用 LoRA
+        # 在这个 with 块内，模型表现为原始的 Base Model
+        with self.model.disable_adapter():
+            return self._generate(self.model,self.tokenizer,prompt,temp=0.7)
 
     def generate_response_with_lora(self,prompt):
-        """使用微调模型生成响应"""
-        if self.lora_model is None:self.load_models()
-        return self._generate(self.lora_model,self.lora_tokenizer,prompt,temp=0.9,rep_penalty=1.2)
+        """使用微调模型生成响应 (默认状态，LoRA 开启)"""
+        if self.model is None:self.load_models()
+        # 不需要做任何操作，Unsloth 加载的模型默认是开启 Adapter 的
+        return self._generate(self.model,self.tokenizer,prompt,temp=0.9,rep_penalty=1.2)
 
     def _generate(self,model,tokenizer,prompt,temp=0.7,rep_penalty=1.1):
-        """生成响应"""
+        """生成响应 (安全增强版：修复 NoneType 报错)"""
         try:
             inputs=tokenizer(
                 [prompt],
@@ -288,7 +297,6 @@ class MedicalRagEvaluator:
                 inputs={k:v.cuda() for k,v in inputs.items()}
 
             # 构建安全的停止符列表
-
             terminators=[]
 
             #1.加入默认的EOS Token
@@ -302,7 +310,6 @@ class MedicalRagEvaluator:
             for token_str in potential_stop_tokens:
                 # 获取该字符串对应的 ID
                 token_id = tokenizer.convert_tokens_to_ids(token_str)
-
                 if isinstance(token_id,int) and token_id is not None:
                     terminators.append(token_id)
 
@@ -317,7 +324,7 @@ class MedicalRagEvaluator:
 
             outputs=model.generate(
                 **inputs,
-                max_new_tokens=2048,
+                max_new_tokens=1024,
                 temperature=temp,
                 do_sample=True,
                 top_p=0.95,
@@ -337,15 +344,21 @@ class MedicalRagEvaluator:
 
     def _clean_response(self,text):
         """清洗模型输出中的残留标签"""
+        # 1. 先尝试移除成对的 think 标签 (DOTALL 模式匹配跨行)
         text=re.sub(r'<think>.*?</think>','',text,flags=re.DOTALL)
+        # 2. 处理未闭合的 think 标签 (比如生成中断)
+        # 逻辑：如果还剩 <think>，说明是未闭合的，我们应该取 <think> 之后的内容
         if '<think>' in text:
-            text = text.split('<think>')[0]
-
+            parts = text.split('<think>')
+            if len(parts) > 1:
+                text = parts[-1]  # 取最后一部分（思考之后的内容）
+            else:
+                text = ""  # 只有思考标签没有内容
+        # 3. 移除其他特殊标记
         text = re.sub(r'<\|im_end\|>.*', '', text, flags=re.DOTALL)  # 遇到结束符直接截断后面所有内容
-        text = re.sub(r'</?question>', '', text)
-        text = re.sub(r'</?response>', '', text)
-        text = re.sub(r'</?answer>', '', text)
-        text = re.sub(r'</?assistant>', '', text)
+        # 清理可能残留的标签
+        for tag in ['question', 'response', 'answer', 'assistant']:
+            text = re.sub(f'</?{tag}>', '', text)
         return text.strip()
 
 
@@ -374,8 +387,8 @@ class MedicalRagEvaluator:
                 gt_related_info=self.knowledge_retriever.retrieve_related_info(entities)
         except Exception as e:
             print(f"[警告] 知识图谱预检索失败，将跳过GT数据注入。错误信息: {e}")
-            gt_disease_info={}
-            gt_related_info=[]
+            #gt_disease_info={}
+            #gt_related_info=[]
 
         try:
             #将提取的info传递给所有处理函数
@@ -431,7 +444,7 @@ class MedicalRagEvaluator:
             if raw_related_info:
                 print(f"[Rerank] 原始条数: {len(raw_related_info)}")
                 # 假设只取15条相关进入Prompt，减少噪声
-                processed_related_info = self.reranker.rerank(question, raw_related_info, top_k=50)
+                processed_related_info = self.reranker.rerank(question, raw_related_info, top_k=15,threshold=0.3)
                 print(f"[Rerank] 筛选后: {len(processed_related_info)}")
             else:
                 processed_related_info = []

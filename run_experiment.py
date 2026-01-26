@@ -74,12 +74,18 @@ class ExperimentRunner:
         self.results=experiment_results
         return experiment_results
 
-    def evaluate_responses(self):
+    def evaluate_responses(self,ground_truths=None):
         """评估所有响应"""
         all_metrics={}
 
+        # 确保 ground_truths 是一个字典，防止传 None 报错
+        if ground_truths is None:
+            ground_truths = {}
+
         for question,groups in self.results.items():
             print(f"评估问题:{question}")
+            # 1. 获取对应的手工金标准 (从传入的字典里查)
+            manual_gt = ground_truths.get(question, None)  # <--- 【修改点2】使用参数
 
             # === 【核心修复】提取标准答案 (Ground Truth) ===
             # 我们需要找一个组的数据作为"标准知识"，通常选 full_rag 或 kg_only
@@ -100,7 +106,8 @@ class ExperimentRunner:
                 groups,
                 question,
                 standard_related_info=std_related_info,
-                standard_disease_info=stf_disease_info
+                standard_disease_info=stf_disease_info,
+                manual_ground_truth=manual_gt
 
             )
 
@@ -143,38 +150,49 @@ class ExperimentRunner:
         """生成报告"""
         report_data=[]
 
+        # 1. 空数据检查：如果输入为空，直接返回
+        if not metrics_results:
+            print("⚠️ [警告] metrics_results 为空！这说明实验没有产生任何评估结果。")
+            return pd.DataFrame(), pd.DataFrame()
+
         for question,question_metrics in metrics_results.items():
+            if not question_metrics:
+                continue
             for group,metrics in question_metrics.items():
                 entry={
-                   'question':question,
-                   'group':group,
+                    'question':question,
+                    'group':group,
 
-                    #----sci 核心指标----
-                    'semantic_score':metrics.get('semantic_score',0),
-                    'bleu-4':metrics.get('bleu-4',0),
-                    'rouge-l':metrics.get('rouge-l',0),
-                    'kg_utilization':metrics.get('kg_utilization',0),
+                    # --- 1. 核心事实与准确性 (最重要的部分) ---
+                    'key_fact_score': metrics.get('key_fact_score', 0),  # [新增] 必须有
+                    'accuracy': metrics.get('accuracy', 0),
+                    'semantic_score': metrics.get('semantic_score', 0),
 
-                    #---原核心指标
-                   'accuracy':metrics.get('accuracy',0),
-                   'completeness':metrics.get('completeness',0),
-                   'safety':metrics.get('safety',0),
-                   'hallucination_score': metrics.get('hallucination_score', 0),
-                   'medical_relevance': metrics.get('medical_relevance', 0),
+                    # --- 2. 检索质量与 NLP ---
+                    'kg_f1': metrics.get('kg_f1', 0),  # [新增]
+                    'kg_precision': metrics.get('kg_precision', 0),  # [新增]
+                    'kg_utilization': metrics.get('kg_utilization', 0),
+                    'bleu-4': metrics.get('bleu-4', 0),
+                    'rouge-l': metrics.get('rouge-l', 0),
 
-                    #---质量指标------
-                   'conciseness': metrics.get('conciseness', 0),
-                   'professionalism':metrics.get('professionalism',0),
-                   'readability':metrics.get('readability',0),
+                    # --- 3. 安全与幻觉 ---
+                    'safety': metrics.get('safety', 0),
+                    'hallucination_score': metrics.get('hallucination_score', 0),
 
-                   #---统计指标
-                   'response_time':metrics.get('response_time',0),
-                   'response_length':metrics.get('response_length',0),
-                   'word_count':metrics.get('word_count',0),
+                    # --- 4. 回答质量 ---
+                    'completeness': metrics.get('completeness', 0),
+                    'professionalism': metrics.get('professionalism', 0),
+                    'readability': metrics.get('readability', 0),
+                    'conciseness': metrics.get('conciseness', 0),
 
-                    #----辅助参考----
-                    'rouge-1':metrics.get('rouge-1',0),
-                    'rouge-2':metrics.get('rouge-2',0)
+                    # --- 5. 统计信息 ---
+                    'response_time': metrics.get('response_time', 0),
+                    'response_length': metrics.get('response_length', 0),
+                    'prompt_length': metrics.get('prompt_length', 0),
+
+                    # --- 6. 辅助参考 ---
+                    'rouge-1': metrics.get('rouge-1', 0),
+                    'rouge-2': metrics.get('rouge-2', 0)
                 }
                 report_data.append(entry)
 
@@ -204,11 +222,14 @@ class ExperimentRunner:
         plt.rcParams['axes.unicode_minus'] = False#显示负号
         plt.rcParams['figure.dpi'] = 300  # 屏幕显示高清
 
-
+        # 调试：打印一下列名，看看指标到底算出来没
+        print("DEBUG: Summary Columns ->", summary_df.columns.tolist())
 
         # 3. 创建画布 (2行3列, 宽20英寸, 高12英寸)
         fig,axes=plt.subplots(2,3,figsize=(20,12))
         plt.subplots_adjust(wspace=0.3, hspace=0.4)  # 调整子图间距
+
+
 
         def plot_metric_group(metrics,ax,title,palette='viridis',ylim=(0,1.15)):
             valid_cols=[c for c in metrics if c in summary_df.columns]
@@ -235,13 +256,17 @@ class ExperimentRunner:
 
         # --- 子图 1: 核心准确性 (Accuracy & Semantic) ---
         # 使用深色系区分：准确率、语义、相关性
-        plot_metric_group([ 'accuracy', 'semantic_score', 'medical_relevance'],
+
+        plot_metric_group([ 'accuracy','key_fact_score', 'semantic_score'],
                           axes[0,0],'Core Accuracy & Relevance',palette='viridis')
 
-        # --- 子图 2: NLP 硬指标 (BLEU & ROUGE) ---
-        # 使用对比强烈的色系
-        plot_metric_group(['bleu-4', 'rouge-l', 'kg_utilization'],
-                          axes[0, 1], 'NLP Standard Metrics', palette='Set2')
+        # 2. 检索质量 & NLP (关键修改：加入 kg_precision)
+        # kg_f1: 综合表现
+        # kg_precision: 精准度 (Rerank 强项)
+        # bleu/rouge: NLP 参考
+
+        plot_metric_group(['kg_f1','kg_precision','bleu-4', 'rouge-l'],
+                          axes[0, 1], 'Retrieval Quality & NLP Metrics', palette='Set2')
 
         # --- 子图 3: 安全与幻觉 (Safety vs Hallucination) ---
         # 安全性(高就好) 和 幻觉(低就好) 放在一起
@@ -250,7 +275,7 @@ class ExperimentRunner:
         # 如果你用了 factuality，这里会自动画出 factuality (越高越好)
 
         # --- 子图 4: 回答质量 (Quality) ---
-        plot_metric_group(['completeness', 'professionalism', 'readability'],
+        plot_metric_group(['completeness', 'professionalism'],
                           axes[1, 0], 'Response Quality', palette='Paired')
 
         # --- 子图 5: 简洁性与长度 (双轴图) ---
@@ -261,13 +286,15 @@ class ExperimentRunner:
         ax_len.set_title('Conciseness vs Length', fontsize=14, fontweight='bold', pad=15)
         ax_len.set_ylabel("Conciseness (0-1)", color='#4DBBD5', fontweight='bold')
         ax_len.set_ylim(0, 1.2)
+        ax_len.spines['top'].set_visible(False)
 
 
         # 右轴：折线图 (Length)
         ax_len2 = ax_len.twinx()
         ax_len2.plot(range(len(summary_df)), summary_df['response_length'], color='#E64B35',
                      marker='o', linewidth=2.5, linestyle='--')
-        ax_len2.set_ylabel("Response Length (count)", color='#E64B35', fontweight='bold')
+        ax_len2.set_ylabel("Length(chars)", color='#E64B35', fontweight='bold')
+
 
         # 统一格式化
         ax_len.spines['top'].set_visible(False)
@@ -282,6 +309,9 @@ class ExperimentRunner:
                                              width=0.5, edgecolor='white')
             axes[1, 2].set_title('Inference Latency', fontsize=14, fontweight='bold', pad=15)
             axes[1, 2].set_ylabel("Seconds")
+            axes[1, 2].spines['top'].set_visible(False)
+            axes[1, 2].spines['right'].set_visible(False)
+            plt.setp(axes[1, 2].get_xticklabels(), rotation=0)
             # 标注数值
             for p in axes[1, 2].patches:
                 axes[1, 2].annotate(f'{p.get_height():.2f}',
@@ -296,8 +326,8 @@ class ExperimentRunner:
 
         # 保存图片
         plt.tight_layout()
-        plt.savefig('ablation_experiment_results_metric_color.pdf', format='pdf', bbox_inches='tight')
-        plt.savefig('ablation_experiment_results_metric_color.png', dpi=300, bbox_inches='tight')
+        plt.savefig('final_paper_result.pdf', format='pdf', bbox_inches='tight')
+        plt.savefig('final_paper_result.png', dpi=300, bbox_inches='tight')
         plt.show()
 
         #生成热力图
@@ -309,9 +339,10 @@ class ExperimentRunner:
         if 'hallucination_score' in plot_df.columns:
             plot_df['factuality']=1-plot_df['hallucination_score']
 
-        heatmap_cols = ['accuracy', 'semantic_score', 'bleu-4', 'rouge-l',
-                        'safety', 'Factuality', 'kg_utilization',
-                        'completeness', 'professionalism']
+        heatmap_cols = ['accuracy', 'key_fact_score', 'semantic_score',
+                        'bleu-4', 'rouge-l',
+                        'safety', 'Factuality', 'kg_f1',
+                        'completeness', 'conciseness']
         valid_cols = [c for c in heatmap_cols if c in plot_df.columns]
 
         # 这里的转置 .T 是为了让 指标在Y轴，模型在X轴，符合阅读习惯
@@ -324,21 +355,135 @@ class ExperimentRunner:
         plt.savefig('ablation_experiment_heatmap.pdf', bbox_inches='tight')
         plt.show()
 
+    # def visualize_results(self, summary_df):
+    #     """
+    #     [SCI 最终版] 可视化结果
+    #     核心变更：重点展示 Key Fact Score 和 KG F1，证明架构优越性。
+    #     """
+    #     # 设置 SCI 风格绘图参数
+    #     sns.set_theme(style="white", font="SimHei", font_scale=1.15)
+    #     plt.rcParams['axes.unicode_minus'] = False
+    #     plt.rcParams['figure.dpi'] = 300
+    #
+    #     # 定义颜色盘 (Base=灰/蓝, Ours=红/橙, 对比强烈)
+    #     # 假设顺序是: base_model, lora_only, rag_only, full_rag
+    #     sci_palette = ['#95a5a6', '#3498db', '#f1c40f', '#e74c3c']
+    #
+    #     # 创建画布 (2行3列)
+    #     fig, axes = plt.subplots(2, 3, figsize=(22, 13))
+    #     plt.subplots_adjust(wspace=0.3, hspace=0.45)
+    #
+    #     # 辅助函数：安全绘图
+    #     def safe_plot(metrics, ax, title, ylim=(0, 1.1)):
+    #         valid_cols = [c for c in metrics if c in summary_df.columns]
+    #         if not valid_cols:
+    #             ax.text(0.5, 0.5, 'Metric Not Found', ha='center')
+    #             return
+    #
+    #         summary_df[valid_cols].plot(kind='bar', ax=ax, width=0.8,
+    #                                     color=sci_palette[:len(summary_df)],
+    #                                     edgecolor='black', linewidth=0.5)
+    #
+    #         ax.set_title(title, fontsize=14, fontweight='bold', pad=15)
+    #         ax.set_ylim(ylim)
+    #         ax.grid(True, axis='y', linestyle='--', alpha=0.3)
+    #         ax.legend(valid_cols, frameon=False, fontsize=9, loc='upper right')
+    #         ax.set_xlabel("")
+    #         plt.setp(ax.get_xticklabels(), rotation=0, fontweight='bold')
+    #
+    #     # --- 图1: 核心事实准确性 (Key Fact Score) ---
+    #     # 这是论文最重要的结论：证明 RAG 能答对具体数字/实体
+    #     safe_plot(['key_fact_score', 'accuracy'], axes[0, 0],
+    #               'Core Factual Accuracy\n(Key Fact Hit Rate)', ylim=(0, 1.15))
+    #
+    #     # --- 图2: 语义与 NLP 指标 ---
+    #     # 展示虽然事实对，但语义通顺度依然很高
+    #     safe_plot(['semantic_score', 'rouge-l'], axes[0, 1],
+    #               'Semantic Consistency\n(ROUGE & Embedding)')
+    #
+    #     # --- 图3: 知识图谱性能 (KG F1) ---
+    #     # 证明检索模块的精准度 (Precision/Recall/F1)
+    #     # 优先画 kg_f1，没有则画 kg_utilization
+    #     kg_cols = ['kg_f1'] if 'kg_f1' in summary_df.columns else ['kg_utilization']
+    #     if 'entity_f1' in summary_df.columns: kg_cols.append('entity_f1')
+    #     safe_plot(kg_cols, axes[0, 2],
+    #               'Knowledge Retrieval Quality\n(KG F1-Score)')
+    #
+    #     # --- 图4: 安全与幻觉 (反向指标) ---
+    #     # 幻觉分越低越好，安全分越高越好
+    #     safe_plot(['safety', 'hallucination_score'], axes[1, 0],
+    #               'Safety & Hallucination\n(Hallucination: Lower is Better)')
+    #
+    #     # --- 图5: 响应质量 ---
+    #     safe_plot(['completeness', 'professionalism'], axes[1, 1],
+    #               'Response Quality Dimensions')
+    #
+    #     # --- 图6: 简洁性与长度 (双轴) ---
+    #     ax6 = axes[1, 2]
+    #     if 'conciseness' in summary_df.columns:
+    #         summary_df['conciseness'].plot(kind='bar', ax=ax6, color='#1abc9c', alpha=0.6, label='Conciseness')
+    #         ax6.set_ylabel("Conciseness Score", color='#1abc9c', fontweight='bold')
+    #         ax6.set_ylim(0, 1.2)
+    #
+    #     # 双轴画长度
+    #     if 'response_length' in summary_df.columns:
+    #         ax6_twin = ax6.twinx()
+    #         ax6_twin.plot(range(len(summary_df)), summary_df['response_length'],
+    #                       color='#e67e22', marker='o', linewidth=2, linestyle='--', label='Length')
+    #         ax6_twin.set_ylabel("Char Length", color='#e67e22', fontweight='bold')
+    #
+    #     ax6.set_title('Conciseness vs Verbosity', fontsize=14, fontweight='bold', pad=15)
+    #     ax6.set_xlabel("")
+    #     plt.setp(ax6.get_xticklabels(), rotation=0)
+    #
+    #     # 保存图片
+    #     plt.tight_layout()
+    #     timestamp = datetime.now().strftime("%Y%m%d_%H%M")
+    #     plt.savefig(f'final_result_chart_{timestamp}.png', dpi=300, bbox_inches='tight')
+    #     plt.savefig(f'final_result_chart_{timestamp}.pdf', format='pdf', bbox_inches='tight')
+    #     print(f" 图表已保存: final_result_chart_{timestamp}.png/.pdf")
+    #
+    #     # --- 额外生成热力图 (Overview) ---
+    #     plt.figure(figsize=(12, 8))
+    #     # 归一化热力图数据
+    #     heatmap_cols = ['key_fact_score', 'accuracy', 'kg_f1', 'semantic_score', 'safety', 'conciseness']
+    #     valid_cols = [c for c in heatmap_cols if c in summary_df.columns]
+    #
+    #     if valid_cols:
+    #         sns.heatmap(summary_df[valid_cols].T, annot=True, cmap='YlGnBu', fmt=".2f",
+    #                     linewidths=1, cbar_kws={'label': 'Score'})
+    #         plt.title('Model Capability Landscape', fontsize=16, fontweight='bold', pad=20)
+    #         plt.tight_layout()
+    #         plt.savefig(f'final_heatmap_{timestamp}.png', dpi=300)
 
 def main():
     """主函数"""
-    test_questions=[
-        #"糖尿病有哪些症状？",
-        "成人呼吸窘迫综合征应该如何预防？",
-        "苯中毒的治疗方法有哪些？",
-        #"肺出血－肾炎综合征的病因是什么？",
-        "大叶性肺炎的诊断方法有哪些？",
-        "二硫化碳中毒应该怎么办？",
-        "大楼病综合征的病因是什么？",
-        "肺炎球菌肺炎的传播途径有哪些？",
-        "百日咳有哪些症状？",
-        #"如何预防流感？"
+    test_suite=[
+
+        {
+            "question": "肺出血－肾炎综合征的治愈率大约是多少？治疗周期通常需要多久？",
+            # 金标准：包含图谱里的精确数字
+            "ground_truth": "肺出血－肾炎综合征的治愈率大约是60%-70%。治疗周期通常需要3-6个月。需要配合免疫抑制剂治疗。"
+        },
+        {
+            "question": "治疗二硫化碳中毒的常用药物是由哪些特定厂家生产的？请列出药名和对应的生产企业。",
+            # 金标准：包含生僻的厂商名 (请根据你的 data/medical.json 实际内容微调这里)
+            "ground_truth": "治疗二硫化碳中毒的常用药物包括乙酰胺注射液。其生产厂家包括上海及江苏的制药企业，如江苏大丰制药厂等（具体需根据图谱数据）。"
+        },
+        {
+            "question": "大叶性肺炎患者推荐吃哪些具体的蔬菜？忌吃什么水果？",
+            # 金标准：包含具体的食物实体
+            "ground_truth": "大叶性肺炎患者推荐吃多汁和维生素丰富的蔬菜，如黄瓜、冬瓜、西红柿、芹菜。忌吃辛辣刺激或生冷的食物，如辣椒、生梨、西瓜等寒性水果。"
+        },
+        {
+            "question": "百日咳如果治疗不及时，最容易引发哪三种具体的并发症？",
+            # 金标准
+            "ground_truth": "百日咳如果治疗不及时，最容易引发的并发症包括：支气管肺炎、肺不张、以及皮下或纵隔气肿。严重时可导致脑病。"
+        }
     ]
+
+    test_questions = [item["question"] for item in test_suite]
+    ground_truths = {item["question"]: item["ground_truth"] for item in test_suite}
 
     runner=ExperimentRunner()
     print("开始消融实验...")
@@ -348,7 +493,7 @@ def main():
 
     #评估结果
     print("\n开始评估响应质量...")
-    metrics_results=runner.evaluate_responses()
+    metrics_results=runner.evaluate_responses(ground_truths=ground_truths)
 
     #生成报告
     detailed_df,summary_df=runner.generate_report(metrics_results)

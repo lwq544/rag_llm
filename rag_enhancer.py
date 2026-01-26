@@ -44,7 +44,10 @@ class SemanticReranker:
 
 
 
-    def rerank(self,query:str,related_info:list,top_k:int=10):
+    def rerank(self,query:str,related_info:list,top_k:int=10,threshold:float=0.35):
+        """
+         增加 threshold 参数，过滤掉相关度过低的信息
+         """
         if not self.model or not related_info:
             return related_info[:top_k]
 
@@ -52,7 +55,7 @@ class SemanticReranker:
         #1.将三元组再转为自然语言
         candidates=[]
         for row in related_info:
-            text=f"{row['source']}的{self._map_rel(row['rel'])}是{row['target']}"
+            text=f"{row['source']}的{self._map_rel(row['rel'])}包含{row['target']}"
             candidates.append(text)
 
         #2.向量计算
@@ -67,10 +70,21 @@ class SemanticReranker:
 
         reranked_results=[]
         #print("\n重排序细节：")
-        for idx,score in score_idx_pairs[:top_k]:
+        for idx,score in score_idx_pairs:
+            # 【关键改进】增加阈值过滤
+            # 只有当相似度大于 0.35 (经验值) 时才保留，防止引入无关噪声
+            if score<threshold:
+                continue
+
             item=related_info[idx]
-            #print(f"score{score:.4f}|{candidates[idx]}")
+            item['score']=score
             reranked_results.append(item)
+
+            if len(reranked_results)>=top_k:
+                break
+
+        if not reranked_results and related_info:
+            return related_info[:3]
 
         return reranked_results
 

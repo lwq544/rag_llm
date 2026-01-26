@@ -1,14 +1,15 @@
-
+# -*- coding: utf-8 -*-
 import os
 import json
 from py2neo import Graph, Node
 import chardet
 # 创建图数据库
 
+from tqdm import tqdm
 class MedicalGraph:
     def __init__(self):
         cur_dir='/'.join(os.path.abspath(__file__).split('/')[:-1])
-        self.data_path=os.path.join(cur_dir,'data/medical2utf8.json')
+        self.data_path=os.path.join(cur_dir,'data/medical.json')
         self.g=Graph("bolt://localhost:7687", auth=("neo4j", "Cnmdhg19950523"))
 
     ##读取文件 7类节点 11类关系
@@ -42,7 +43,7 @@ class MedicalGraph:
 
 
 
-        for data in open(self.data_path):
+        for data in open(self.data_path, 'r', encoding='utf-8'):
             disease_dict={}
             count+=1
             print(count)
@@ -159,17 +160,22 @@ class MedicalGraph:
     '''建立节点'''
     '''普通节点'''
     def create_node(self,label,nodes):
+        print(f"\n正在创建{label}节点...")
         count=0
-        for node_name in nodes:
+        total=len(nodes)
+        for node_name in tqdm(nodes,desc=f"正在创建{label}节点...",unit="个"):
             node=Node(label,name=node_name)
             self.g.create(node)
             count+=1
-            print(count,len(nodes))
+            print(f"完成创建 {label} 节点: {count}/{total}")
         return
     '''创建疾病节点'''
     def create_diseases_nodes(self,disease_info):
+        print("\n正在创建疾病节点...")
         count=0
-        for disease_dict in disease_info:
+        total=len(disease_info)
+
+        for disease_dict in tqdm(disease_info,desc="疾病节点",unit="个"):
             node=Node("Disease",name=disease_dict['name'],desc=disease_dict['desc'],
                       prevent=disease_dict['prevent'],cause=disease_dict['cause'],
                       easy_get=disease_dict['easy_get'],cure_lasttime=disease_dict['cure_lasttime'],
@@ -177,7 +183,7 @@ class MedicalGraph:
                       cure_way=disease_dict['cure_way'],cured_prob=disease_dict['cured_prob'] )
             self.g.create(node)
             count+=1
-            print(count)
+            print(f"完成创建疾病节点: {count}/{total}")
         return
 
     '''创建节点类型模式'''
@@ -221,29 +227,37 @@ class MedicalGraph:
 
     '''创建实体关联边'''
     def create_relationship(self,start_node,end_node,edges,rel_type,rel_name):
+        print(f"\n正在创建 {rel_name} 关系...")
         count=0
         #去重
         set_edges=[]
         for edge in edges:
             set_edges.append('###'.join(edge))
         all=len(set(set_edges))
-        for edge in set(set_edges):
+
+        for edge in tqdm(set(set_edges),desc=rel_name,unit="个"):
             edge=edge.split('###')
             p=edge[0]
             q=edge[1]
+
+            # 快速修复：替换中文括号和转义单引号
+            p_fixed = p.replace("'", "\\'").replace('（', '(').replace('）', ')')
+            q_fixed = q.replace("'", "\\'").replace('（', '(').replace('）', ')')
+
             query_check="match (p:%s)-[rel:%s]->(q:%s) where p.name='%s' and q.name='%s' return rel"%(
-                start_node,rel_type,end_node,p,q
+                start_node,rel_type,end_node,p_fixed,q_fixed
             )
             result=self.g.run(query_check)
             if not result.data():
                 query="match(p:%s),(q:%s) where p.name='%s' and q.name='%s' create (p)-[rel:%s{name:'%s'}]->(q) "%(
-                    start_node,end_node,p,q,rel_type,rel_name )
+                    start_node,end_node,p_fixed,q_fixed,rel_type,rel_name )
                 try:
                     self.g.run(query)
                     count+=1
-                    print(rel_type,count,all)
+
                 except Exception as e:
                     print(e)
+        print(f"完成创建 {rel_name} 关系: {count}/{all}")
         return
 
     '''导出数据'''
