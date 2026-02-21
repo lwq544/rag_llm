@@ -1,43 +1,59 @@
 # -*- coding: utf-8 -*-
 import os
-#
+import time
+
+# 1. 设置 HuggingFace 镜像站 (必须在下载前设置)
 os.environ['HF_ENDPOINT'] = 'https://hf-mirror.com'
-# from huggingface_hub import snapshot_download
-#
-# model_id = "unsloth/DeepSeek-R1-Distill-Qwen-14B"
-#
-# # 开始下载cp ./fine_tuned_lora/model-00002-of-00006.safetensors ./base_model/
-# snapshot_download(
-#     repo_id=model_id,
-#     local_dir="./base_model",
-#     local_dir_use_symlinks=False,  # 下载实际文件
-#     resume_download=True,
-#     revision="main"# 支持断点续传
-# )
-#
-# print("模型下载完成！")
 
-# 在 ablation_experiment.py 开头添加
-#
+try:
+    from huggingface_hub import snapshot_download
+except ImportError:
+    print("错误: 未找到 huggingface_hub 库。请运行: pip install huggingface_hub")
+    exit(1)
 
-# download_model.py
 
-from sentence_transformers import SentenceTransformer
+def download_model_with_resume(repo_id, local_dir, max_retries=5):
+    """
+    从镜像站下载模型，支持断点续传和自动重试
+    """
+    print(f" 准备下载模型: {repo_id}")
+    print(f" 保存路径: {local_dir}")
+    print(f" 使用镜像: {os.environ.get('HF_ENDPOINT')}")
 
-# 1. 定义保存路径
-save_path = '../embedding_model/text2vec-base-chinese'
+    for i in range(max_retries):
+        try:
+            snapshot_download(
+                repo_id=repo_id,
+                local_dir=local_dir,
+                local_dir_use_symlinks=False,
+                resume_download=True,
+                max_workers=4,
+                ignore_patterns=["*.msgpack", "*.h5", "*.ot"]
+            )
+            print(f"\n 模型 {repo_id} 下载成功！")
+            return
+        except Exception as e:
+            print(f"\n 第 {i + 1}/{max_retries} 次尝试下载中断: {e}")
+            print(" 3秒后自动重试...")
+            time.sleep(3)
 
-# 确保父目录存在
-os.makedirs(save_path, exist_ok=True)
+    print("\n 达到最大重试次数，下载失败。")
 
-print(f"正在下载模型到: {save_path} ...")
-print("这可能需要几分钟，取决于网速...")
 
-# 2. 从 HuggingFace Hub 下载并加载
-model = SentenceTransformer('shibing624/text2vec-base-chinese')
+if __name__ == "__main__":
+    # === 配置区域 ===
+    TARGET_MODEL = "BAAI/bge-reranker-base"
 
-# 3. 将完整的模型文件保存到本地目录
-model.save(save_path)
+    # --- 关键修改开始 ---
+    # 获取当前脚本(test/download.py)所在的目录 -> .../test
+    current_script_dir = os.path.dirname(os.path.abspath(__file__))
 
-print("模型下载并保存成功！")
-print("现在你可以去检查那个文件夹，应该里面有很多文件了。")
+    # 获取上一级目录(项目根目录) -> .../rag_llm-4th
+    project_root = os.path.dirname(current_script_dir)
+
+    # 拼接出同级的 embedding_model 目录
+    SAVE_PATH = os.path.join(project_root, "embedding_model", "bge-reranker-base")
+    # --- 关键修改结束 ---
+
+    # 执行下载
+    download_model_with_resume(TARGET_MODEL, SAVE_PATH)

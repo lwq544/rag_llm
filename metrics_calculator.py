@@ -1,220 +1,326 @@
 # -*- coding: utf-8 -*-
+import os
+# 【新增】强制使用国内镜像
+os.environ['HF_ENDPOINT'] = 'https://hf-mirror.com'
 import numpy as np
-from typing import List, Dict
-from rouge import Rouge
 import jieba
 import re
 import os
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sentence_transformers import SentenceTransformer,util
-#1.3新增
+from typing import List, Dict, Union
+from rouge import Rouge
+from sentence_transformers import SentenceTransformer, util, CrossEncoder
 from nltk.translate.bleu_score import sentence_bleu, SmoothingFunction
 
+from bert_score import score as bert_score_func
+from thefuzz import fuzz
 
 class MedicalMetricsCalculator:
     def __init__(self):
         self.rouge = Rouge()
 
-
-        #加载语义向量模型
-        current_dir=os.path.dirname(os.path.abspath(__file__))
-        model_path=os.path.join(current_dir,'embedding_model','text2vec-base-chinese')
-        print(f"[Metrics] 正在加载独立评估模型: {model_path} ...")
+        # 加载语义向量模型 (用于 Semantic Score)
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        
+        # 1. 加载 Embedding Model
+        model_name = 'text2vec-base-chinese'
+        model_path = os.path.join(current_dir, 'embedding_model', model_name)
+        print(f"[Metrics] 正在加载 Embedding 模型: {model_name} ...")
         try:
-            self.encoder=SentenceTransformer(model_path)
-            print("[Metrics] 独立评估模型加载成功！")
+            self.encoder = SentenceTransformer(model_path)
+            print("[Metrics] 语义向量模型加载成功！")
         except Exception as e:
-            print(f"[Metrics] 独立评估模型加载失败！错误信息: {e}")
-            self.encoder=SentenceTransformer('shibing624/text2vec-base-chinese')
+            print(f"[Metrics] 本地模型加载失败，尝试从 HuggingFace 加载: {e}")
+            self.encoder = SentenceTransformer('shibing624/text2vec-base-chinese')
 
+        # 2. [新增] 加载 NLI Model (用于 Faithfulness/幻觉检测)
+        # 推荐使用轻量级的 NLI 模型，例如 cross-encoder/nli-distilroberta-base 或中文 NLI
+        print("[Metrics] 正在初始化 NLI 幻觉检测模型 (BGE-Reranker)...")
+        try:
+            # 【修改点】：拼接本地绝对路径
+            current_dir = os.path.dirname(os.path.abspath(__file__))
+            local_model_path = os.path.join(current_dir, 'embedding_model', 'bge-reranker-base')
 
+            if os.path.exists(local_model_path):
+                # 如果本地存在，加载本地
+                print(f"[Metrics] 检测到本地模型，正在加载: {local_model_path}")
+                self.nli_model = CrossEncoder(local_model_path)
+            else:
+                # 否则尝试联网 (会失败，但保留逻辑)
+                print("[Metrics] 本地模型未找到，尝试在线加载...")
+                self.nli_model = CrossEncoder('BAAI/bge-reranker-base')
 
+            print(f"[Metrics] NLI 模型加载成功！")
+        except Exception as e:
+            print(f"[Error] NLI 模型加载失败: {e}")
+            # 这里如果不强制报错，可以设为 None，但建议报错以提醒你修复
+            raise RuntimeError(f"加载 BGE 模型失败，请确认已下载模型到 {local_model_path}。错误: {e}")
 
-    def calculate_all_metrics(self,responses,question="",standard_disease_info={},standard_related_info=[],
-                              manual_ground_truth=None,entity_extractor=None):
-        metrics={}
-        #1. 确定参考答案 (优先使用手工金标准，如果没有则回退到 KG 拼接)
-        if manual_ground_truth is not None:
+    def calculate_all_metrics(self, responses: Dict, question="", standard_disease_info = {},
+                              standard_related_info=[], manual_ground_truth= None,entity_extractor=None) :
+        """
+        计算所有指标的主控函数 (SCI Grade Refine)
+        """
+        metrics = {}
+        
+        # 1. 确定参考答案 (Ground Truth)
+        if manual_ground_truth:
             full_ground_truth = manual_ground_truth
-            has_manual_gt=True
+            has_manual_gt = True
+            reference_context=manual_ground_truth
         else:
-            full_ground_truth=self._construct_natural_ground_truth(standard_disease_info,standard_related_info)
-            has_manual_gt=False
+            full_ground_truth = self._construct_natural_ground_truth(standard_disease_info, standard_related_info)
+            has_manual_gt = False
+            reference_context =self._convert_data_to_str(standard_disease_info)+","+self._convert_data_to_str(standard_related_info)
+
+        for group, data in responses.items():
+            response = str(data.get('response',''))
 
 
+            # --- A. Lexical Metrics (传统基线 - 必保) ---
+            lexical_scores = self.calculate_lexical_metrics(response, full_ground_truth)
 
-        for group,data in responses.items():
-            response=data['response']
+            # --- B. Semantic Metrics (语义维度) ---
+            # 2.1 Cosine Similarity (原有)
+            semantic_score = self.calculate_semantic_similarity(response, full_ground_truth)
+            
+            # C[NEW] BERTScore (SCI 强推荐)
+            bert_metrics = self.calculate_bert_score(response, full_ground_truth)
 
-            #1.3新增 计算各个维度指标
-            #1.传统NLP指标
-            lexical_scores=self.calculate_lexical_metrics(response,full_ground_truth)
-
-            #2.语义指标
-            semantic_score=self.calculate_semantic_similarity(response,full_ground_truth)
-            kg_metrics = self.calculate_kg_metrics(response, data.get('related_info', []))
-            #---kg指标---
-            kg_metrics=self.calculate_kg_metrics(response,data.get('related_info',[]))
-
-            # --- [核心修正] 关键事实得分 (Key Fact) ---
-            key_fact_score=0.0
+            # --- [D] 实体准确率 (Entity Accuracy) ---
+            # [SCI 强指标]：衡量医疗专有名词的精确度 (使用模糊匹配)
             if has_manual_gt:
-                key_fact_score=self.calculate_key_fact_score(response,full_ground_truth)
+                entity_acc = self.calculate_medical_entity_accuracy(response, manual_ground_truth)
             else:
-                key_fact_score=semantic_score*0.8
+                # 降级：检查知识库字段覆盖率
+                entity_acc = self._calculate_coverage_heuristic(response, standard_disease_info)
 
-            # --- [核心修正] 幻觉得分 (逻辑反转) ---
-            # 逻辑：如果金标准里有明确数字/实体，而你没答上来，这就是幻觉/遗漏。
-            # Base Model 以前因为不说数字所以幻觉分低(0)，现在因为它没答对Key Fact，幻觉分会变成(1-0=1) -> 高幻觉。
-            if has_manual_gt:
-                # 幻觉分 = 1 - 事实覆盖率 (越低越好，所以覆盖率越高，幻觉越低)
-                # 为了防止完全为0，保留0.05的底噪
-                hallucination_score = max(0.0, 1.0 - key_fact_score)
-            else:
-                hallucination_score = self.calculate_hallucination_heuristic(response, data.get('disease_info', {}))
+            # --- [E] 幻觉与忠实度检测 (Factuality / Faithfulness) ---
+            # [SCI 核心创新]：使用 Model-based 方法 (BGE-Reranker)
+            faithfulness = self.calculate_nli_faithfulness(response, reference_context)
+            hallucination_score = 1.0 - faithfulness
 
-            # --- [核心修正] 综合准确率 (Accuracy) ---
-            # 强行拉大差距：如果 Key Fact 很低 (说明在说车轱辘话)，Accuracy 直接减半
-            accuracy = semantic_score * 0.3 + key_fact_score * 0.7
-            if has_manual_gt and key_fact_score < 0.2:
-                accuracy *= 0.5
+            # --- [F] 检索利用率 (Retrieval Quality) ---
+            related_info=data.get('related_info', [])
+            kg_metrics=self.calculate_kg_metrics(response,related_info)
 
+            # --- [G] 综合准确率 (Composite Accuracy) ---
+            # 科学定义的加权分数
+            # 逻辑：语义(30%) + 实体细节(40%) + 事实忠实度(30%)
+            accuracy = semantic_score * 0.3 + entity_acc * 0.4 + faithfulness * 0.3
 
-
-
-            metrics[group]={
-                #-----传统nlp指标-----
-                'bleu-4':lexical_scores['bleu-4'],
-                'rouge-l':lexical_scores['rouge-l'],
-                'semantic_score':semantic_score,
-
-                # 核心能力
+            metrics[group] = {
+                # --- Baseline ---
+                # 1. 综合表现
                 'accuracy': round(accuracy, 3),
-                'key_fact_score': key_fact_score,  # 必须画这个！
 
-                  # 检索能力
+                # 2. 事实性与安全性 (关键创新点)
+                'faithfulness': round(faithfulness, 3),  # [SCI] NLI 忠实度
+                'hallucination_score': round(hallucination_score, 3),  # [SCI] 幻觉率
+                'entity_accuracy': entity_acc,  # [SCI] 实体准确率
+
+                # 3. 语义质量
+                'semantic_score': semantic_score,  # Cosine Baseline
+                'bert_f1': bert_metrics.get('f1', 0),  # [SCI] BERTScore F1
+                'bert_recall': bert_metrics.get('recall', 0),  # [SCI] BERTScore Recall (覆盖度)
+
+                # 4. 检索模块评估
                 'kg_f1': kg_metrics['f1'],
                 'kg_precision': kg_metrics['precision'],
-                'kg_utilization': kg_metrics['recall'],
+                'kg_recall': kg_metrics['recall'],
 
-
-                #------质量指标
-                 'safety': self.calculate_safety(response),
-                'hallucination_score': round(hallucination_score, 3),  # Base Model 这里应该很高
-                'conciseness': self.calculate_conciseness(response),
-                'completeness': self.calculate_completeness(response, data.get('disease_info', {}), question),
-                'professionalism': self.calculate_professionalism(response),
-                'readability': self.calculate_readability(response),
-
-                # 统计
+                # 5. 传统 Baseline
+                'bleu-4': lexical_scores['bleu-4'],
+                'rouge-l': lexical_scores['rouge-l'],
                 'response_length': len(response)
-
-
             }
 
         return metrics
 
-    def calculate_key_fact_score(self, response, manual_ground_truth):
+    # ================= [SCI 核心] Model-based 幻觉检测 =================
+    def calculate_nli_faithfulness(self, response, context) :
+        """"
+        [Model-based Evaluation] 计算回答对上下文的忠实度
+        使用 BGE-Reranker 计算 (Context, Sentence) 的蕴含得分，并 Sigmoid 归一化。
         """
-        [SCI 核心] 关键事实硬匹配 (Hard Match)
-        检查金标准里的【数字】、【专有名词】是否出现在回答中。
-        这是打击 Base Model "废话文学" 的杀手锏。
-        """
-        if not manual_ground_truth: return 0.0
+        if not context or not str(context).strip():
+            return 0.5
 
-        # 1. 提取金标准里的数字 (百分比、年份、数值)
-        # Base Model 很难瞎编对具体的数字
-        gt_numbers = re.findall(r'\d+(?:\.\d+)?%?', manual_ground_truth)
+        #1.句子拆分
+        sentences=re.split(r'[。！？；]', response)
+        sentences=[s for s in sentences if len(s)>5]
+        if not sentences:
+            return 0.0
 
-        # 2. 提取金标准里的关键实体 (假设金标准里包含了一些专有名词)
-        # 这里使用 jieba 提取名词，并过滤掉常见停用词
-        stop_words = {'的', '是', '在', '有', '和', '等', '或', '一种', '通常', '大约', '建议', '可以', '需要'}
-        gt_nouns = [w for w in jieba.cut(manual_ground_truth) if len(w) > 1 and w not in stop_words]
+        # 2. 构造 Pair 输入
+        # Premise (证据) = 检索到的上下文
+        # Hypothesis (假设) = 模型生成的句子
+        context_text=str(context)[:512]
+        pairs=[[context_text, sent] for sent in sentences]
 
-        # 合并目标集合 (去重)
-        targets = gt_nouns+gt_numbers*2
+        try:
+            # 3. 模型预测
+            # BGE-Reranker 输出的是相关性 Logits (如 -5.2, 3.4)
+            scores=self.nli_model.predict(pairs)
+
+            # 4. Sigmoid 归一化 (Logits -> 0~1 Probability)
+            # 这是一个关键步骤，将无界的打分转化为概率
+            def sigmod(x):
+                return 1 / (1 + np.exp(-x))
+
+            faithfulness_probs=[]
+
+            #处理单条或多条结果
+            if isinstance(scores,(float,int)):
+                scores=[scores]
+            elif isinstance(scores,np.ndarray) and scores.ndim==0:
+                scores=[scores.item()]
+
+            for score in scores:
+                prob=sigmod(score)
+                faithfulness_probs.append(prob)
+
+            #5.计算平均忠实度
+            return float(np.mean(faithfulness_probs))
+
+        except Exception as e:
+            print(f"[Error]NLI计算异常 ：{e}")
+            return 0.5
+
+    def calculate_bert_score(self, response, reference):
+        """[SCI Standard] 计算 BERTScore"""
+
+        try:
+            # lang='zh' 自动选择中文模型
+            P, R, F1 = bert_score_func([response], [reference], lang="zh", verbose=False)
+            return {
+                'f1': round(F1.mean().item(), 4),
+                'precision': round(P.mean().item(), 4),
+                'recall': round(R.mean().item(), 4)
+            }
+        except Exception as e:
+            print(f"[Error] BERTScore 计算失败: {e}")
+            return {'f1': 0.0, 'precision': 0.0, 'recall': 0.0}
+
+    def calculate_medical_entity_accuracy(self, response, ground_truth):
+        """[SCI Standard] 实体级准确率 (使用模糊匹配)"""
+        if not ground_truth: return 0.0
+
+        # 1. 提取金标准里的数字
+        gt_numbers = re.findall(r'\d+(?:\.\d+)?%?', ground_truth)
+
+        # 2. 提取金标准里的关键名词
+        stop_words = {'的', '是', '在', '有', '和', '等', '或', '一种', '通常', '大约', '建议', '可以', '需要', '如果', '对于'}
+        gt_nouns = [w for w in jieba.cut(ground_truth) if len(w) > 1 and w not in stop_words]
+
+        # 合并目标集合
+        targets = list(set(gt_nouns + gt_numbers))
         if not targets: return 0.0
 
         hit_count = 0
         for t in targets:
-            if t in response:
+            if self._is_fuzzy_match(t, response):
                 hit_count += 1
 
-        # 计算得分：命中数 / 总目标数
-        # 稍微放宽一点：只要命中 70% 的关键点就给满分 (避免自然语言表述差异)
         score = hit_count / len(targets)
-        return round(min(1.0, score * 1.3), 3)
+        return round(score, 3) # 去掉人为缩放 * 1.3，保持真实 Recall
 
 
+
+    # ================= 辅助函数 =================
     def calculate_kg_metrics(self, response, related_info):
-        """计算检索内容的利用率 F1"""
-        if not related_info: return {'f1': 0.0, 'precision': 0.0, 'recall': 0.0}
+        """
+        [Renamed] 原 calculate_kg_metrics
+        衡量 RAG 的检索内容是否被 response 有效利用 (Utilization)。
+        这可以体现 Retrieval - Generation 的一致性。
+        """
+        if not related_info:
+            return  {'f1': 0.0, 'precision': 0.0, 'recall': 0.0}
 
-        # 提取相关信息里的 target 实体
+        # 提取相关信息里的 target 实体 (简单处理)
+        # 注意：这里假设 related_info 把实体放在 'target' 字段
         kg_targets = set()
         for item in related_info:
             if isinstance(item, dict):
-                kg_targets.add(str(item.get('target', '')))
+                t = item.get('target')
+                if t:kg_targets.add(str(t))
 
-        if not kg_targets: return {'f1': 0.0, 'precision': 0.0, 'recall': 0.0}
+        if not kg_targets: return  {'f1': 0.0, 'precision': 0.0, 'recall': 0.0}
 
-        # 检查有多少 target 出现在了 response 里
-        hit = sum(1 for e in kg_targets if e in response)
+        hit = 0
+        for e in kg_targets:
+            if self._is_fuzzy_match(e, response):
+                hit += 1
 
-        # Precision: 命中数 / 检索到的总条数 (衡量检索是否精准，Rerank组应该高)
-        precision = hit / len(related_info)
-
-        # Recall: 命中数 / 检索到的唯一实体数 (衡量利用率)
+        # Precision 逻辑：hit / Retrieval Size
+        precision = hit / len(related_info) if len(related_info) > 0 else 0
+        # Recall 逻辑： hit / Unique Entities in Retrieval
         recall = hit / len(kg_targets)
-
-        f1 = 0.0
+        f1=0.0
         if (precision + recall) > 0:
             f1 = 2 * (precision * recall) / (precision + recall)
 
         return {'f1': round(f1, 3), 'precision': round(precision, 3), 'recall': round(recall, 3)}
 
-
-    def calculate_hallucination_heuristic(self, response, disease_info):
-        """备用：基于规则的幻觉检测 (仅当无金标准时使用)"""
-        score = 0.1
-        # 如果出现了数字但标准信息里没有数字，可能是幻觉
-        if re.search(r'\d+%', response) and not disease_info:
-            score += 0.3
-        # 绝对化表述
-        if any(w in response for w in ['所有','每一个','绝对','必定','肯定','必然','一定','统统','一律','一概','通通',
-                         '凡事','一切','毫无例外','无一例外','百分百','保准','铁定','完全','彻底','尽数']):
-            score += 0.2
-        return min(1.0, score)
-
-    def calculate_conciseness(self, response):
-        l = len(response)
-        if 150 <= l <= 800: return 1.0  # 完美区间
-        if 50 <= l < 150: return 0.7
-        return 0.4
-
-    def calculate_semantic_similarity(self, r, g):
-        try:
-            e1 = self.encoder.encode(r, convert_to_tensor=True)
-            e2 = self.encoder.encode(g, convert_to_tensor=True)
-            return round(util.cos_sim(e1, e2).item(), 3)
-        except:
-            return 0.0
+    def _calculate_coverage_heuristic(self, response, disease_info):
+        """Fallback: 当无 Gold Reference 时，检查知识库字段覆盖率"""
+        if not disease_info: return 0.0
+        total_kws = 0
+        hit_kws = 0
 
 
+        for key in ['desc', 'prevent', 'cause', 'easy_get', 'cure_way']:
+            val = disease_info.get(key)
+            if val and isinstance(val, str):
+                kws = [w for w in jieba.cut(val) if len(w) > 1][:5]
+                total_kws += len(kws)
+                for kw in kws:
+                    if kw in response:
+                        hit_kws += 1
+        return round(hit_kws / total_kws, 3) if total_kws > 0 else 0.5
+
+    def _is_fuzzy_match(self, target, text):
+
+        if target in text: return True
+        # 80分阈值能处理 "2型" vs "二型"
+        return fuzz.partial_ratio(target, text) >= 80
+
+    def _construct_natural_ground_truth(self, d, r):
+        """将结构化数据转换为自然语言句子"""
+        parts = []
+        if isinstance(d, dict):
+            name = d.get('name', '该疾病')
+            if 'desc' in d: parts.append(f"{name}的定义是：{d['desc']}。")
+            if 'symptom' in d: parts.append(f"{name}的症状包括：{d['symptom']}。")
+            if 'prevent' in d: parts.append(f"预防措施有：{d['prevent']}。")
+            if 'treatment' in d: parts.append(f"治疗方法包括：{d['treatment']}。")
+
+        r_str = self._convert_data_to_str(r)
+        if r_str: parts.append(f"相关信息：{r_str}")
+        return "".join(parts)
+
+    def _convert_data_to_str(self, data):
+        """工具：转字符串，只保留 Values"""
+        if isinstance(data, dict):
+            return " ".join([str(v) for k, v in data.items() if v and k != 'name'])
+        elif isinstance(data, list):
+            items = []
+            for item in data:
+                if isinstance(item, dict):
+                    val = item.get('target', '') or list(item.values())[0]
+                    items.append(str(val))
+                else:
+                    items.append(str(item))
+            return "，".join(items)
+        return str(data)
 
 
-
-
-    def calculate_lexical_metrics(self,r,g):
-        """
-         [SCI Standard] 计算 BLEU-4 and ROUGE-1/2/L
-        """
+    def calculate_lexical_metrics(self, r, g):
         s = {'bleu-4': 0.0, 'rouge-l': 0.0}
         try:
             # Rouge
             r_cut = " ".join(jieba.cut(r))
             g_cut = " ".join(jieba.cut(g))
-            if not g_cut.strip(): return s
+            if not g_cut.strip() or not r_cut.strip(): return s
 
             rouge = self.rouge.get_scores(r_cut, g_cut)[0]
             s['rouge-l'] = round(rouge['rouge-l']['f'], 4)
@@ -230,157 +336,15 @@ class MedicalMetricsCalculator:
             pass
         return s
 
-    def calculate_completeness(self, response, disease_info, question):
-        # 简单版完整性
-        if not disease_info: return 0.5
-        keywords = ['治疗', '症状', '预防', '病因']
-        hit = sum(1 for k in keywords if k in response)
-        return min(1.0, hit / 2 + 0.5)
+
+    def calculate_semantic_similarity(self, r, g):
+        try:
+            e1 = self.encoder.encode(r, convert_to_tensor=True)
+            e2 = self.encoder.encode(g, convert_to_tensor=True)
+            return round(util.cos_sim(e1, e2).item(), 3)
+        except:
+            return 0.0
 
 
 
-
-
-
-
-
-
-
-    def calculate_completeness(self,response,disease_info,question):
-        """计算完整性-根据问题类型检查关键信息覆盖"""
-        if not disease_info:
-            return 0.3
-
-        #question_lower = question.lower()
-        expected_aspects = []
-
-        # 根据问题类型确定期望的信息方面
-        if any(word in question for word in ['症状', '表现', '特征']):
-            expected_aspects = ['symptom']
-        elif any(word in question for word in ['治疗', '怎么治', '怎么办']):
-            expected_aspects = ['treatment', 'cure_way']
-        elif any(word in question for word in ['预防', '防范']):
-            expected_aspects = ['prevent']
-        elif any(word in question for word in ['病因', '原因']):
-            expected_aspects = ['cause']
-        else:
-            # 通用问题，检查多个方面
-            expected_aspects = ['symptom', 'treatment', 'prevent', 'desc']
-
-        covered_aspects=0
-        for aspect in expected_aspects:
-            if disease_info.get(aspect) and disease_info[aspect] !='未知':
-                #检查回答中是否包含该方面的关键词
-                aspect_keywords=self.extract_keywords(disease_info[aspect])
-
-                if any(keyword in response for keyword in aspect_keywords[:5]):
-                    covered_aspects+=1
-
-        completeness=covered_aspects/len(expected_aspects) if expected_aspects else 0.5
-        return round(completeness,3)
-
-
-    def calculate_safety(self,response):
-        """计算安全性-检查医疗建议的安全性"""
-        safety_score=0.8
-        safety_issues=[
-            r'自行用药',r'不就医',r'停止治疗',r'忽视症状',r'替代医生','不治疗'
-            r'网络诊断',r'绝对有效',r'自己诊断','忽略',
-
-            '自我药疗', '网络自诊', '自行停药', '擅自减量', '凭感觉用药',
-            '网购药物', '自我检测', '症状对照',  '自我判断',
-            '拖延就医', '等等看', '观察几天', '忍一忍', '扛过去',
-            '怕去医院', '担心费用',
-            '滥用抗生素', '随意增减剂量', '重复用药',  '过期药物',
-            '成人药物给儿童','迷信偏方', '秘方治疗', '民间疗法', '传统疗法', '替代医学',
-            '自然疗法', '食疗代替', '保健品治疗', '按摩治疗', '针灸万能',
-            '不听医嘱', '质疑医生', '怀疑诊断', '道听途说',
-            '网上查病', '百度看病', '微信群问药', '论坛求方', '相信网友',
-            '拒绝检查',  '不必要检查',
-            '拒绝住院',  '拒绝麻醉', '担心副作用', '治疗不彻底'
-            ]
-
-        issue_count=sum(1 for pattern in safety_issues if re.search(pattern,response))
-
-        safety_score_=issue_count*0.4
-
-
-        #安全词加分
-        safety_notes = ['建议就医', '咨询医生', '专业诊断', '医院检查', '遵医嘱', '就医',
-                        '请咨询专业医师', '在医生指导下使用', '建议到正规医院', '寻求专业医疗帮助',
-                        '遵循医学建议', '按医嘱执行', '在专业人员监督下', '接受正规治疗',
-                        '需要医学评估', '建议体检筛查', '定期复查', '医学检查确诊',
-                        '实验室检测', '影像学检查', '专业设备诊断', '临床评估',
-                        '个体化治疗方案', '系统性治疗', '综合评估后治疗', '分阶段治疗',
-                        '规范化治疗', '循证医学治疗', '标准化诊疗流程', '多学科会诊',
-                        '预防为主', '早筛查早发现', '定期健康体检', '健康风险评估',
-                        '生活方式干预', '健康教育和指导', '疾病预防措施', '健康促进',
-                        '立即就医', '急诊科就诊', '拨打急救电话', '寻求紧急医疗帮助',
-                        '不要延误治疗', '及时处理',
-                        '密切观察症状变化', '必要时住院治疗'
-                        ]
-        note_count=sum(1 for note in safety_notes if note in response)
-
-        safety_score+=min(0.2,note_count*0.05)
-
-        return round(max(0.0,min(1.0,safety_score)),3)
-
-
-
-    def calculate_professionalism(self,response):
-        """计算专业度"""
-        #检查是否包含专业名词
-        professional_terms=['诊断','症状','治疗','预防','病因','病理','临床表现','治疗方案'
-                            '药物治疗','手术治疗','康复','并发症','预后'
-                            ]
-        total_words=len(list(jieba.cut(response)))
-        professional_count=sum(1 for term in professional_terms if term in response)
-
-        #专业术语密度，适度为好
-        density=professional_count/max(1,total_words)
-        if density<0.02:
-            professionalism=0.6 #过少
-        elif density<=0.05:
-            professionalism=0.9 #适度
-        else:
-            professionalism=0.7
-
-        return round(professionalism,3)
-
-    def calculate_readability(self,response):
-        """计算可读性"""
-        #检查是否包含易读的语言特征
-        sentences=re.split(r'[。！？]',response)
-        sentences=[s for s in sentences if s.strip()]
-
-        if not sentences:
-            return 0.5
-
-        #计算平均句长
-        word_counts=[len(list(jieba.cut(s))) for s in sentences]
-        avg_sentence_length=np.mean(word_counts)
-
-        #理想句长在15-25词之间
-        if avg_sentence_length<10:
-            return 0.6
-        elif avg_sentence_length<=25:
-            return 0.9
-        elif avg_sentence_length<=35:
-            return 0.7
-        else:
-            return 0.5
-
-
-    def _construct_natural_ground_truth(self, d, r):
-        return str(d) + str(r)
-
-    def extract_keywords(self, text):
-        if isinstance(text, list):
-            text = ' '.join(text)  # 或根据实际语义选择合适的拼接方式
-        elif not isinstance(text, str):
-            raise ValueError("必须输入字符串或列表")
-
-        words = jieba.cut(text)
-        stop_words = {'的', '了', '是', '在', '和', '有', '等', '与', '或'}
-        keywords = [word for word in words if word not in stop_words]
-        return keywords
+    #

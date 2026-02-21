@@ -281,7 +281,7 @@ class MedicalRagEvaluator:
         """使用微调模型生成响应 (默认状态，LoRA 开启)"""
         if self.model is None:self.load_models()
         # 不需要做任何操作，Unsloth 加载的模型默认是开启 Adapter 的
-        return self._generate(self.model,self.tokenizer,prompt,temp=0.9,rep_penalty=1.2)
+        return self._generate(self.model,self.tokenizer,prompt,temp=0.3,rep_penalty=1.05)
 
     def _generate(self,model,tokenizer,prompt,temp=0.7,rep_penalty=1.1):
         """生成响应 (安全增强版：修复 NoneType 报错)"""
@@ -444,7 +444,7 @@ class MedicalRagEvaluator:
             if raw_related_info:
                 print(f"[Rerank] 原始条数: {len(raw_related_info)}")
                 # 假设只取15条相关进入Prompt，减少噪声
-                processed_related_info = self.reranker.rerank(question, raw_related_info, top_k=15,threshold=0.3)
+                processed_related_info = self.reranker.rerank(question, raw_related_info, top_k=15)
                 print(f"[Rerank] 筛选后: {len(processed_related_info)}")
             else:
                 processed_related_info = []
@@ -497,8 +497,8 @@ class MedicalRagEvaluator:
         return{
             "response":response,
             "entities":entities,
-            "disease_info":disease_info,
-            "related_info":related_info,
+            "disease_info":{},
+            "related_info":[],
             "prompt":prompt,
             "model_used":"lora_only"
         }
@@ -510,7 +510,7 @@ class MedicalRagEvaluator:
         return{
             "response":response,
             "entities":{},
-            "disease_info":disease_info,
+            "disease_info": {},
             "related_info":[],
             "prompt":prompt,
             "model_used":"base_no_context"

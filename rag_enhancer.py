@@ -5,6 +5,8 @@ import torch
 #from sentence_transformers import SentenceTransformer, util
 from sentence_transformers import SentenceTransformer, util
 import jieba
+import numpy as np
+from sentence_transformers import SentenceTransformer, util, CrossEncoder
 
 
 class SemanticReranker:
@@ -16,35 +18,46 @@ class SemanticReranker:
     def __init__(self):
         # 实际部署时建议下载模型到本地目录
         current_dir = os.path.dirname(os.path.abspath(__file__))
+        local_model_path = os.path.join(current_dir, 'embedding_model', 'bge-reranker-base')
+
+        print(f"[Reranker] 正在初始化 Cross-Encoder: {local_model_path} ...", flush=True)
+        try:
+            if os.path.exists(local_model_path):
+                self.model = CrossEncoder(local_model_path, max_length=512)
+            else:
+                self.model = CrossEncoder('BAAI/bge-reranker-base', max_length=512)
+            print(" SOTA 重排序模型加载成功！")
+        except Exception as e:
+            print(f" [Warning] Cross-Encoder 加载失败: {e}")
 
         # 2. 拼接本地模型的绝对路径
         # 假设结构是: rag_llm/embedding_model/paraphrase-multilingual-MiniLM-L12-v2
-        local_model_path = os.path.join(
-            current_dir,
-            'embedding_model',
-            'paraphrase-multilingual-MiniLM-L12-v2'
-        )
-
-        print(f"[Reranker] 正在加载本地重排序模型: {local_model_path} ...",flush=True)
-        try:
-            # 尝试加载本地模型
-            self.model = SentenceTransformer(local_model_path)
-            print(" 本地向量模型加载成功！")
-        except Exception as e:
-            print(f"本地加载失败: {e}")
-            print(" 正在尝试从 HuggingFace 在线加载 (备用方案)...")
-            try:
-                # 如果本地没找到，自动回退到在线下载
-                self.model = SentenceTransformer('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2')
-                print(" 在线模型加载成功！")
-            except Exception as e_online:
-                print(f" 模型加载彻底失败: {e_online}")
-                self.model = None
-
-
+        # local_model_path = os.path.join(
+        #     current_dir,
+        #     'embedding_model',
+        #     'paraphrase-multilingual-MiniLM-L12-v2'
+        # )
+        #
+        # print(f"[Reranker] 正在加载本地重排序模型: {local_model_path} ...",flush=True)
+        # try:
+        #     # 尝试加载本地模型
+        #     self.model = SentenceTransformer(local_model_path)
+        #     print(" 本地向量模型加载成功！")
+        # except Exception as e:
+        #     print(f"本地加载失败: {e}")
+        #     print(" 正在尝试从 HuggingFace 在线加载 (备用方案)...")
+        #     try:
+        #         # 如果本地没找到，自动回退到在线下载
+        #         self.model = SentenceTransformer('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2')
+        #         print(" 在线模型加载成功！")
+        #     except Exception as e_online:
+        #         print(f" 模型加载彻底失败: {e_online}")
+        #         self.model = None
 
 
-    def rerank(self,query:str,related_info:list,top_k:int=10,threshold:float=0.35):
+
+
+    def rerank(self,query:str,related_info:list,top_k:int=10,threshold:float=-100.0):
         """
          增加 threshold 参数，过滤掉相关度过低的信息
          """
@@ -56,37 +69,64 @@ class SemanticReranker:
         candidates=[]
         for row in related_info:
             text=f"{row['source']}的{self._map_rel(row['rel'])}包含{row['target']}"
-            candidates.append(text)
+            candidates.append([query,text])
 
-        #2.向量计算
-        query_emb=self.model.encode(query,convert_to_tensor=True)
-        candidate_emb=self.model.encode(candidates,convert_to_tensor=True)
+        #2.模型打分
+        try:
+            scores=self.model.predict(candidates)
+        except Exception as e:
+            print(f"[Rerank Error] 排序出错，降级返回原列表: {e}")
+            return related_info[:top_k]
 
-        #3.相似度排序
-        scores=util.cos_sim(query_emb,candidate_emb)[0]
+        #3.sigmod归一化
+        def sigmoid(x):
+            return 1/(1+np.exp(-x))
 
-        #为了保持原来的list【dict】结构，手动排序
-        score_idx_pairs=sorted(enumerate(scores.tolist()),key=lambda x:x[1],reverse=True)
+        scored_results = []
+        # 兼容输出可能是标量的情况
+        if isinstance(scores, (float, int)):
+            scores = [scores]
 
-        reranked_results=[]
-        #print("\n重排序细节：")
-        for idx,score in score_idx_pairs:
-            # 【关键改进】增加阈值过滤
-            # 只有当相似度大于 0.35 (经验值) 时才保留，防止引入无关噪声
-            if score<threshold:
-                continue
+        for idx, score in enumerate(scores):
+            prob = sigmoid(float(score))
+            if prob < threshold:
+                continue  # 过滤低相关性
+            item = related_info[idx].copy()
+            item['score'] = float(score)
+            item['prob'] = float(prob)
+            scored_results.append(item)
 
-            item=related_info[idx]
-            item['score']=score
-            reranked_results.append(item)
+        # 4. 排序与截断
+        scored_results.sort(key=lambda x: x['score'], reverse=True)
+        final_results = scored_results[:top_k]
 
-            if len(reranked_results)>=top_k:
-                break
+        if not final_results and related_info:
+            return related_info[:3]  # 兜底
 
-        if not reranked_results and related_info:
-            return related_info[:3]
+        return final_results
 
-        return reranked_results
+        # #为了保持原来的list【dict】结构，手动排序
+        # score_idx_pairs=sorted(enumerate(scores.tolist()),key=lambda x:x[1],reverse=True)
+        #
+        # reranked_results=[]
+        # #print("\n重排序细节：")
+        # for idx,score in score_idx_pairs:
+        #     # 【关键改进】增加阈值过滤
+        #     # 只有当相似度大于 0.35 (经验值) 时才保留，防止引入无关噪声
+        #     if score<threshold:
+        #         continue
+        #
+        #     item=related_info[idx]
+        #     item['score']=score
+        #     reranked_results.append(item)
+        #
+        #     if len(reranked_results)>=top_k:
+        #         break
+        #
+        # if not reranked_results and related_info:
+        #     return related_info[:3]
+        #
+        # return reranked_results
 
     def _map_rel(self,rel):
         m={
