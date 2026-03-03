@@ -42,18 +42,46 @@ def download_model_with_resume(repo_id, local_dir, max_retries=5):
 
 if __name__ == "__main__":
     # === 配置区域 ===
-    TARGET_MODEL = "BAAI/bge-reranker-base"
+    TARGET_MODELS = [
+        "Qwen/Qwen2.5-14B-Instruct",
+        "baichuan-inc/Baichuan2-13B-Chat"
+    ]
 
     # --- 关键修改开始 ---
-    # 获取当前脚本(test/download.py)所在的目录 -> .../test
-    current_script_dir = os.path.dirname(os.path.abspath(__file__))
+    # 强烈建议：将新文件夹建在 AutoDL 的数据盘下，防止 60GB 的模型撑爆系统盘
+    BASE_SAVE_DIR = "/root/autodl-tmp/project/competitor_models"
 
-    # 获取上一级目录(项目根目录) -> .../rag_llm-4th
-    project_root = os.path.dirname(current_script_dir)
-
-    # 拼接出同级的 embedding_model 目录
-    SAVE_PATH = os.path.join(project_root, "embedding_model", "bge-reranker-base")
+    # 确保基础目录存在
+    os.makedirs(BASE_SAVE_DIR, exist_ok=True)
     # --- 关键修改结束 ---
 
-    # 执行下载
-    download_model_with_resume(TARGET_MODEL, SAVE_PATH)
+    # 循环执行下载
+    for repo_id in TARGET_MODELS:
+        # 提取模型名称作为子文件夹名 (例如: Qwen2.5-14B-Instruct)
+        model_name = repo_id.split("/")[-1]
+        save_path = os.path.join(BASE_SAVE_DIR, model_name)
+
+        print(f"\n{'=' * 50}")
+        print(f"开始处理: {model_name}")
+        print(f"{'=' * 50}")
+
+        # 执行下载
+        download_model_with_resume(repo_id, save_path)
+
+
+
+
+    #
+    # # --- 关键修改开始 ---
+    # # 获取当前脚本(test/download.py)所在的目录 -> .../test
+    # current_script_dir = os.path.dirname(os.path.abspath(__file__))
+    #
+    # # 获取上一级目录(项目根目录) -> .../rag_llm-4th
+    # project_root = os.path.dirname(current_script_dir)
+    #
+    # # 拼接出同级的 embedding_model 目录
+    # SAVE_PATH = os.path.join(project_root, "embedding_model", "bge-reranker-base")
+    # # --- 关键修改结束 ---
+    #
+    # # 执行下载
+    # download_model_with_resume(TARGET_MODEL, SAVE_PATH)

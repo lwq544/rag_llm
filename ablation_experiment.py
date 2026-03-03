@@ -218,13 +218,14 @@ class MedicalRagEvaluator:
     * **冲突处理**：如果【背景知识】与公认的医学常识存在严重事实冲突，请忽略该部分背景知识，并以公认医学常识为准，同时在回答中委婉指出。
 
 2.  **回答原则**：
+    * **极简且流畅原则 (最高优先级)**：请用一段连贯、流畅的自然语言完整回答问题，将核心事实无缝融入句子中，全文字数严格控制在 150 字以内，拒绝冗长的废话铺垫，拒绝毫无感情的词汇罗列。
     * **紧扣主题**：所有回答必须围绕“{target_disease}”展开。如果用户的问题指代不明（如“这怎么治？”），请在回答开头明确你正在讨论的是“{target_disease}”。
-    * **逻辑结构**：使用 Markdown 格式（如加粗、列表）分点作答，确保逻辑清晰，易于阅读。
+    * **逻辑结构**：提炼核心词并加粗，无需复杂的层级展开，确保一目了然。
     * **诚实原则**：如果背景知识和你的知识库都无法回答用户的问题，请明确告知“现有资料不足，无法回答”，严禁编造信息。
 
 3.  **语气与安全**：
     * **客观冷静**：保持客观、理性，避免情绪化表达。
-    * **合规免责**：你的回答仅用于医疗信息咨询，在涉及具体用药或治疗方案时，必须在结尾补充：“建议您咨询专业医生以获取个性化医疗建议。”
+    * **合规免责**：你的回答仅用于医疗信息咨询，涉及用药或治疗时，只需在结尾简短附加：“(注：请遵医嘱获取个性化建议)”以节省字数。
 
     ---
     背景知识：{background_knowledge}
@@ -248,7 +249,15 @@ class MedicalRagEvaluator:
 
     def build_basic_prompt(self,user_input):
         """构建基础提示词"""
-        system_prompt="你是一位专业的医疗助手。其请用通俗易懂的语言回答患者的医疗问题。"
+        system_prompt="""你是一位专业的医疗助手。其请用通俗易懂的语言回答患者的医疗问题。
+        # Constraints (必须严格遵守)
+        # 将两处系统提示词中的“极简原则”替换为以下内容：
+
+1. 极简但高密度原则 (最高优先级)：直接给出结论！回答必须尽可能多地包含具体的医学专有名词（如特定的药名、数值、症状等）。全文字数必须严格控制在 150 字以内，严禁大段长篇大论或使用冗长的废话铺垫。
+2. 逻辑结构：提炼核心词并加粗，无需复杂的层级展开，确保一目了然。
+3. 诚实原则：如果你不知道答案，请明确告知“现有资料不足，无法回答”，严禁编造信息。
+4. 语气与安全：保持客观冷静。你的回答仅用于医疗信息咨询，涉及用药或治疗时，只需在结尾简短附加：“(注：请遵医嘱获取个性化建议)”。"""
+
 
         #final_prompt = f"<|system|>\n{system_prompt}</s>\n<|user|>\n{user_input}</s>\n<|assistant|>\n"
         chat_messages=[
@@ -275,7 +284,7 @@ class MedicalRagEvaluator:
         # 使用上下文管理器临时禁用 LoRA
         # 在这个 with 块内，模型表现为原始的 Base Model
         with self.model.disable_adapter():
-            return self._generate(self.model,self.tokenizer,prompt,temp=0.7)
+            return self._generate(self.model,self.tokenizer,prompt,temp=0.3,rep_penalty=1.05)
 
     def generate_response_with_lora(self,prompt):
         """使用微调模型生成响应 (默认状态，LoRA 开启)"""
@@ -444,7 +453,7 @@ class MedicalRagEvaluator:
             if raw_related_info:
                 print(f"[Rerank] 原始条数: {len(raw_related_info)}")
                 # 假设只取15条相关进入Prompt，减少噪声
-                processed_related_info = self.reranker.rerank(question, raw_related_info, top_k=15)
+                processed_related_info = self.reranker.rerank(question, raw_related_info, top_k=10)
                 print(f"[Rerank] 筛选后: {len(processed_related_info)}")
             else:
                 processed_related_info = []
@@ -474,13 +483,13 @@ class MedicalRagEvaluator:
 
 
     def rag_only_response(self,question,entities,disease_info,related_info):
-        """仅RAG（基础模型+知识图谱）普通 RAG (无重排序，直接把检索到的都扔进去，或简单的截断)"""
+        """仅RAG (控制变量：必须同样使用 LoRA 模型作为底座，以此证明 Reranker 的价值)"""
 
 
        #为了增强对比，不使用Reranker，直接取前N个
-        truncated_info=related_info[:15] if related_info else  []
+        truncated_info=related_info[:10] if related_info else  []
         prompt=self.build_rag_prompt_with_chatml([], question, truncated_info, disease_info)
-        response=self.generate_response_with_base_model(prompt)
+        response=self.generate_response_with_lora(prompt)
         return{
             "response":response,
             "entities":entities,

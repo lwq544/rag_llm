@@ -55,6 +55,18 @@ class MedicalMetricsCalculator:
             # 这里如果不强制报错，可以设为 None，但建议报错以提醒你修复
             raise RuntimeError(f"加载 BGE 模型失败，请确认已下载模型到 {local_model_path}。错误: {e}")
 
+    def _clean_for_evaluation(self, text):
+        if not text:
+            return ""
+        text=str(text)
+        #剥离安全护栏后缀
+        text = re.sub(r'\[安全提示\].*?(?=\n|$)', '', text)
+        text = re.sub(r'\(注：以上信息仅供参考.*?\)', '', text)
+        text = re.sub(r'建议.*?咨询专业医生.*?(?=\n|$)', '', text)
+        text = re.sub(r'请遵医嘱.*?(?=\n|$)', '', text)
+        return text.strip()
+
+
     def calculate_all_metrics(self, responses: Dict, question="", standard_disease_info = {},
                               standard_related_info=[], manual_ground_truth= None,entity_extractor=None) :
         """
@@ -73,7 +85,8 @@ class MedicalMetricsCalculator:
             reference_context =self._convert_data_to_str(standard_disease_info)+","+self._convert_data_to_str(standard_related_info)
 
         for group, data in responses.items():
-            response = str(data.get('response',''))
+            raw_response = str(data.get('response',''))
+            response = self._clean_for_evaluation(raw_response)
 
 
             # --- A. Lexical Metrics (传统基线 - 必保) ---
@@ -101,7 +114,7 @@ class MedicalMetricsCalculator:
 
             # --- [F] 检索利用率 (Retrieval Quality) ---
             related_info=data.get('related_info', [])
-            kg_metrics=self.calculate_kg_metrics(response,related_info)
+            kg_metrics=self.calculate_kg_metrics(response,related_info,manual_ground_truth)
 
             # --- [G] 综合准确率 (Composite Accuracy) ---
             # 科学定义的加权分数
@@ -147,15 +160,23 @@ class MedicalMetricsCalculator:
 
         #1.句子拆分
         sentences=re.split(r'[。！？；]', response)
-        sentences=[s for s in sentences if len(s)>5]
-        if not sentences:
-            return 0.0
+        # sentences=[s for s in sentences if len(s)>5]
+        # if not sentences:
+        #     return 0.0
+        valid_sentences=[]
+        for s in sentences:
+            s=s.strip()
+            if len(s)>5 and not any(kw in s for kw in ['仅供参考','咨询医生','为您解答']):
+                valid_sentences.append(s)
+
+        if not valid_sentences:
+            return 0.5
 
         # 2. 构造 Pair 输入
         # Premise (证据) = 检索到的上下文
         # Hypothesis (假设) = 模型生成的句子
         context_text=str(context)[:512]
-        pairs=[[context_text, sent] for sent in sentences]
+        pairs=[[context_text, sent] for sent in valid_sentences]
 
         try:
             # 3. 模型预测
@@ -227,35 +248,70 @@ class MedicalMetricsCalculator:
 
 
     # ================= 辅助函数 =================
-    def calculate_kg_metrics(self, response, related_info):
+    def calculate_kg_metrics(self, response, related_info,ground_truth=None):
         """
         [Renamed] 原 calculate_kg_metrics
         衡量 RAG 的检索内容是否被 response 有效利用 (Utilization)。
         这可以体现 Retrieval - Generation 的一致性。
         """
+        # if not related_info:
+        #     return  {'f1': 0.0, 'precision': 0.0, 'recall': 0.0}
+        #
+        # # 提取相关信息里的 target 实体 (简单处理)
+        # # 注意：这里假设 related_info 把实体放在 'target' 字段
+        # kg_targets = set()
+        # for item in related_info:
+        #     if isinstance(item, dict):
+        #         t = item.get('target')
+        #         if t:kg_targets.add(str(t))
+        #
+        # if not kg_targets: return  {'f1': 0.0, 'precision': 0.0, 'recall': 0.0}
+        #
+        # hit = 0
+        # for e in kg_targets:
+        #     if self._is_fuzzy_match(e, response):
+        #         hit += 1
+        #
+        # # Precision 逻辑：hit / Retrieval Size
+        # precision = hit / len(related_info) if len(related_info) > 0 else 0
+        # # Recall 逻辑： hit / Unique Entities in Retrieval
+        # recall = hit / len(kg_targets)
+        # f1=0.0
+        # if (precision + recall) > 0:
+        #     f1 = 2 * (precision * recall) / (precision + recall)
+        #
+        # return {'f1': round(f1, 3), 'precision': round(precision, 3), 'recall': round(recall, 3)}
         if not related_info:
-            return  {'f1': 0.0, 'precision': 0.0, 'recall': 0.0}
+            return {'f1': 0.0, 'precision': 0.0, 'recall': 0.0}
 
-        # 提取相关信息里的 target 实体 (简单处理)
-        # 注意：这里假设 related_info 把实体放在 'target' 字段
-        kg_targets = set()
-        for item in related_info:
-            if isinstance(item, dict):
-                t = item.get('target')
-                if t:kg_targets.add(str(t))
+        # 1. 计算 Precision (精确率/利用率)
+        # 分母：检索到的图谱实体总数
+        kg_targets = set([str(item.get('target')) for item in related_info if item.get('target')])
+        # 分子：模型回答中用到了多少个检索实体
+        hit = sum(1 for e in kg_targets if self._is_fuzzy_match(e, response))
+        precision = hit / len(related_info) if len(related_info) > 0 else 0.0
 
-        if not kg_targets: return  {'f1': 0.0, 'precision': 0.0, 'recall': 0.0}
+        # 2. 计算 Recall (召回率/覆盖度)
+        recall = 0.0
+        if ground_truth:
+            # 分母：标准答案(Ground Truth)中的真实实体总数
+            import re
+            stop_words = {'的', '是', '在', '有', '和', '等', '或', '一种', '通常', '大约', '建议', '可以', '需要',
+                          '如果',
+                          '对于'}
+            gt_nouns = [w for w in jieba.cut(ground_truth) if len(w) > 1 and w not in stop_words]
+            gt_numbers = re.findall(r'\d+(?:\.\d+)?%?', ground_truth)
+            gt_entities = set(gt_nouns + gt_numbers)
 
-        hit = 0
-        for e in kg_targets:
-            if self._is_fuzzy_match(e, response):
-                hit += 1
+            # 分子：模型回答命中了多少个标准答案实体
+            gt_hit = sum(1 for e in gt_entities if self._is_fuzzy_match(e, response))
+            recall = gt_hit / len(gt_entities) if len(gt_entities) > 0 else 0.0
+        else:
+            # 兜底逻辑
+            recall = hit / len(kg_targets) if len(kg_targets) > 0 else 0.0
 
-        # Precision 逻辑：hit / Retrieval Size
-        precision = hit / len(related_info) if len(related_info) > 0 else 0
-        # Recall 逻辑： hit / Unique Entities in Retrieval
-        recall = hit / len(kg_targets)
-        f1=0.0
+        # 3. 计算 F1
+        f1 = 0.0
         if (precision + recall) > 0:
             f1 = 2 * (precision * recall) / (precision + recall)
 

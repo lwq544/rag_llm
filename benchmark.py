@@ -15,7 +15,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 from transformers.generation.utils import GenerationConfig  # Baichuan 需要用到
 from ablation_experiment import MedicalRagEvaluator
 from metrics_calculator import MedicalMetricsCalculator
-
+import traceback
 # ==========================================
 # 2. 竞品模型列表 (新三国杀阵容)
 # ==========================================
@@ -184,7 +184,7 @@ class HFCompetitorRunner:
                     trust_remote_code=True
                 )
 
-            print(f"✅ {self.model_name} (INT4) 加载完成 (显存占用约 9GB)")
+            print(f" {self.model_name} (INT4) 加载完成 (显存占用约 9GB)")
         except Exception as e:
             print(f" {self.model_name} 加载失败：{e}")
 
@@ -226,18 +226,23 @@ class HFCompetitorRunner:
                     tokenize=False,
                     add_generation_prompt=True
                     )
-                inputs=self.tokenizer([text],return_tensors="pt").to(self.model.device)
+                inputs=self.tokenizer(text,return_tensors="pt").to(self.model.device)
 
                 with torch.no_grad():
                     outputs=self.model.generate(
                         **inputs,
-                        max_new_length=512,
-                        temperature=0.6,
-                        do_sample=True
+                        max_new_tokrns=512,
+                        temperature=0.3,
+                        do_sample=True,
+                        pad_token_id=self.tokenizer.eos_token_id
                     )
-                    response=self.tokenizer.decode(outputs[0][len(inputs.input_ids[0]):],skip_special_tokens=True)
+
+                    input_length=inputs.input_ids.shape[1]
+                    generated_tokens=outputs[0][input_length:]
+                    response=self.tokenizer.decode(generated_tokens,skip_special_tokens=True).strip()
                     return response
             except Exception as e:
+                traceback.print_exc()
                 return f"生成失败：{e}"
 
 def run_benchmark():
@@ -260,9 +265,9 @@ def run_benchmark():
             all_results.append({
                 "Category": item['category'],
                 "Model": "Ours (Full RAG)",
-                "Key_Fact_Score": scores.get('key_fact_score', 0),
+                "Entity_accuracy": scores.get('entity_accuracy', 0),
                 "Accuracy": scores.get('accuracy', 0),
-                "Safety": scores.get('safety', 0),
+                "Faithfulness": scores.get('faithfulness', 0),
                 "Response": res['response'][:50] + "..."
 
             })
@@ -289,7 +294,7 @@ def run_benchmark():
                 resp_text=runner.generate(item['question'])
 
                 #打分
-                dummy_res={comp_conf['name']:{"respoonse": resp_text}}
+                dummy_res={comp_conf['name']:{"response": resp_text}}
                 scores=metrics_calc.calculate_all_metrics(
                     dummy_res,
                     manual_ground_truth=item['ground_truth']
@@ -298,9 +303,9 @@ def run_benchmark():
                 all_results.append({
                     "Category": item['category'],
                     "Model": comp_conf['name'],
-                    "Key_Fact_Score": scores.get('key_fact_score', 0),
+                    "Key_Fact_Score": scores.get('entity_accuracy', 0),
                     "Accuracy": scores.get('accuracy', 0),
-                    "Safety": scores.get('safety', 0),
+                    "Faithfulness": scores.get('faithfulness', 0),
                     "Response": resp_text[:50] + "..."
 
 
