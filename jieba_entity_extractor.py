@@ -117,13 +117,26 @@ class EntityExtractor:
 
         # 解析LLM输出
         try:
-            response_text=self.llm_predictor(prompt)
-            match=re.search(r'\{.*\}', response_text.replace('\n', ''), re.DOTALL)
-            if match:
-                json_str=match.group()
+            # response_text=self.llm_predictor(prompt)
+            # match=re.search(r'\{.*\}', response_text.replace('\n', ''), re.DOTALL)
+            # if match:
+            #     json_str=match.group()
+            #     return json.loads(json_str)
+            #3.4以上屏蔽，以下新增
+            response_text = self.llm_predictor(prompt)
+            # 找到第一个 '{' 和最后一个 '}' 的位置，精准截取 JSON 字符串
+            start_idx = response_text.find('{')
+            end_idx = response_text.rfind('}')
+            if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+                json_str = response_text[start_idx:end_idx + 1]
+                # 清除可能导致解析失败的换行符
+                json_str = json_str.replace('\n', '')
                 return json.loads(json_str)
+
         except Exception as e:
-            print(f"LLM 提取失败：{e}")
-            return {}
+            # print(f"LLM 提取失败：{e}")#以下两行3.4删除，并修改为pass
+            # return {}
+            pass
+
 
         return {}

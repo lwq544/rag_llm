@@ -384,7 +384,13 @@ class MedicalRagEvaluator:
         # 这样即使是 base_model 组，metrics_calculator 也能拿到 disease_info 来判断准确性
         self.entity_extractor.llm_predictor=self._simple_llm_call
         entities=self.entity_extractor.extract_entities(question)
-        disease_name=entities.get("disease",[None])[0]
+        #disease_name=entities.get("disease",[None])[0] 3.4去掉此行，替换为以下两行
+
+        # 【3.4安全修复 1】防范空列表导致的越界崩溃
+        disease_list = entities.get("disease", [])
+        disease_name = disease_list[0] if disease_list and len(disease_list)>0 else None
+
+
 
         #2.预检索
         gt_disease_info={}
@@ -438,7 +444,10 @@ class MedicalRagEvaluator:
         Pipeline: NER -> Retrieval -> Rerank -> Generate -> Verify
         """
 
-        disease_name = entities.get("disease", [None])[0]
+        #disease_name = entities.get("disease", [None])[0] # 3.4去掉此行，替换为以下两行
+        disease_list = entities.get("disease", [])
+        disease_name = disease_list[0] if disease_list and len(disease_list)> 0 else None#以上两行3.4新增
+
         disease_info = {}
         raw_related_info=[]
         processed_related_info = []

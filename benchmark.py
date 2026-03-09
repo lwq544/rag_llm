@@ -1,11 +1,21 @@
 # -*- coding: utf-8 -*-
+# ==========================================
+# 1. 环境配置：强制使用 HF 国内镜像 & 强制离线
+# ==========================================
 import os
+os.environ['HF_ENDPOINT'] = 'https://hf-mirror.com'
+os.environ['TRANSFORMERS_OFFLINE'] = '1'  # 强制 transformers 不去网上查更新
+os.environ['HF_HUB_OFFLINE'] = '1'        # 强制 huggingface_hub 完全断网
+
 import gc
+import datetime
 import torch
 import pandas as pd
 import seaborn as sns
 import matplotlib.pyplot as plt
 from tqdm import tqdm
+from unsloth import FastLanguageModel
+import traceback
 from transformers import BitsAndBytesConfig
 # ==========================================
 # 1. 环境配置：强制使用 HF 国内镜像
@@ -23,12 +33,12 @@ COMPETITORS = [
     {
         # 竞品 A: 通用指令遵循天花板
         "name": "Qwen2.5-14B",
-        "id": "Qwen/Qwen2.5-14B-Instruct"
+        "id": "/root/autodl-tmp/project/competitor_models/Qwen2.5-14B-Instruct"
     },
     {
         # 竞品 B: 国产经典 13B 基座 (替代 DeepSeek)
         "name": "Baichuan2-13B",
-        "id": "baichuan-inc/Baichuan2-13B-Chat"
+        "id": "/root/autodl-tmp/project/competitor_models/baichuan/baichuan-inc/Baichuan2-13B-Chat"
     }
 ]
 
@@ -153,39 +163,56 @@ class HFCompetitorRunner:
 
 
     def load(self):
-        print(f"\n [{self.model_name}] 正在从镜像站加载: {self.model_id}...")
+        print(f"\n [{self.model_name}] 正在从本地加载: {self.model_id}...")
         try:
-            #定义量化配置，降低显存
-            bnb_config=BitsAndBytesConfig(
-                load_in_4bit=True,
-                bnb_4bit_compute_dtype=torch.float16,
-                bnb_4bit_use_double_quant=True,
-                bnb_4bit_quant_type="nf4"
+            if "baichuan" in self.model_id:
 
-            )
+                #定义量化配置，降低显存
+                bnb_config=BitsAndBytesConfig(
+                    load_in_4bit=True,
+                    bnb_4bit_compute_dtype=torch.float16,
+                    bnb_4bit_use_double_quant=True,
+                    bnb_4bit_quant_type="nf4"
 
-            self.tokenizer=AutoTokenizer.from_pretrained(
-                self.model_id,
-                use_fast=False,
-                trust_remote_code=True
-            )
+                )
 
-            self.model=AutoModelForCausalLM.from_pretrained(
-                self.model_id,
-                quantization_config=bnb_config,
-                device="auto",
-                trust_remote_code=True
-            )
+                self.tokenizer=AutoTokenizer.from_pretrained(
+                    self.model_id,
+                    use_fast=False,
+                    trust_remote_code=True
+                )
 
-            #Baichuan 特定配置
-            if "Baichuan" in self.model_name:
+                self.model=AutoModelForCausalLM.from_pretrained(
+                    self.model_id,
+                    quantization_config=bnb_config,
+                    device_map="auto",
+                    trust_remote_code=True
+                )
                 self.model.generation_config=GenerationConfig.from_pretrained(
                     self.model_id,
                     trust_remote_code=True
                 )
 
-            print(f" {self.model_name} (INT4) 加载完成 (显存占用约 9GB)")
+                # 【核心杀手锏】：关闭缓存，完美绕过 4-bit 形状报错！
+                self.model.config.use_cache = False
+                self.model.generation_config.use_cache = False
+                print(f" {self.model_name} (INT4) 加载完成 (显存占用约 9GB)")
+
+
+            else:
+                # 依然使用 Unsloth 加载 Qwen，完美契合被魔改的底层 Attention 代码，且默认 4-bit
+                self.model, self.tokenizer = FastLanguageModel.from_pretrained(
+                    model_name=self.model_id,
+                    max_seq_length=4096,
+                    dtype=None,
+                    load_in_4bit=True
+                )
+                # 开启 Unsloth 的推理加速模式
+                FastLanguageModel.for_inference(self.model)
+                print(f" {self.model_name} (Unsloth INT4 兼容模式) 加载完成 (显存占用约 9GB)")
+
         except Exception as e:
+            traceback.print_exc()
             print(f" {self.model_name} 加载失败：{e}")
 
 
@@ -231,7 +258,7 @@ class HFCompetitorRunner:
                 with torch.no_grad():
                     outputs=self.model.generate(
                         **inputs,
-                        max_new_tokrns=512,
+                        max_new_tokens=512,
                         temperature=0.3,
                         do_sample=True,
                         pad_token_id=self.tokenizer.eos_token_id
@@ -256,21 +283,29 @@ def run_benchmark():
     try:
         my_evaluator=MedicalRagEvaluator()
         for item in tqdm(BENCHMARK_DATASET,desc="Ours"):
-            res=my_evaluator.run_experiment_group("full_rag",item['question'])
-            scores=metrics_calc.calculate_all_metrics(
-                {"full_rag":res},
-                manual_ground_truth=item['ground_truth']
-            )["full_rag"]
+            try:
+                res=my_evaluator.run_experiment_group("full_rag",item['question'])
+                scores=metrics_calc.calculate_all_metrics(
+                    {"full_rag":res},
+                    manual_ground_truth=item['ground_truth']
+                )["full_rag"]
 
-            all_results.append({
-                "Category": item['category'],
-                "Model": "Ours (Full RAG)",
-                "Entity_accuracy": scores.get('entity_accuracy', 0),
-                "Accuracy": scores.get('accuracy', 0),
-                "Faithfulness": scores.get('faithfulness', 0),
-                "Response": res['response'][:50] + "..."
+                all_results.append({
+                    "Category": item['category'],
+                    "Model": "Ours (Full RAG)",
+                    "Entity_accuracy": scores.get('entity_accuracy', 0.0),
+                    "Accuracy": scores.get('accuracy', 0.0),
+                    "Faithfulness": scores.get('faithfulness', 0.0),
+                    # 【新增指标】：加入深层语义和文本匹配度指标
+                    "BERTScore": scores.get('bert_f1', 0.0),
+                    "ROUGE_L": scores.get('rouge-l', 0.0),
+                    "Response": res['response'][:50] + "..."
 
-            })
+                })
+            except Exception as e:
+                # 【修复点 2】：单条数据提取失败时，记录异常并继续，保护整个程序不死！
+                print(f"\n[警告] 单个样本运行出错，已跳过。原因: {e}")
+                continue
         print("卸载 Full RAG 模型...")
         del my_evaluator
         gc.collect()
@@ -301,11 +336,14 @@ def run_benchmark():
                 )[comp_conf['name']]
 
                 all_results.append({
-                    "Category": item['category'],
+                     "Category": item['category'],
                     "Model": comp_conf['name'],
-                    "Key_Fact_Score": scores.get('entity_accuracy', 0),
-                    "Accuracy": scores.get('accuracy', 0),
-                    "Faithfulness": scores.get('faithfulness', 0),
+                    "Entity_accuracy": scores.get('entity_accuracy', 0.0),
+                    "Accuracy": scores.get('accuracy', 0.0),
+                    "Faithfulness": scores.get('faithfulness', 0.0),
+                    # 【新增指标】
+                    "BERTScore": scores.get('bert_f1', 0.0),
+                    "ROUGE_L": scores.get('rouge-l', 0.0),
                     "Response": resp_text[:50] + "..."
 
 
@@ -313,42 +351,111 @@ def run_benchmark():
         finally:
             runner.unload()
 
-    # 阶段三：可视化
     # ===============================================
-    df=pd.DataFrame(all_results)
-    df.to_csv("benchmark.csv",index=False)
+    # 阶段三：数据分析与多维度出图
+    # ===============================================
+    # 1. 获取当前时间并创建专属结果文件夹
+    current_time = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    output_dir = f"benchmark_results_{current_time}"
+    os.makedirs(output_dir, exist_ok=True)
+    print(f"\n 正在创建实验结果归档文件夹: {output_dir}")
+
+    # 2. 转换数据格式并保存原始完整明细
+    df = pd.DataFrame(all_results)
+    df.to_csv(os.path.join(output_dir, "raw_benchmark_data.csv"), index=False)
+
+    # -----------------------------------------------
+    # 【新增功能：生成论文专用对比表格】
+    # -----------------------------------------------
+    print(" 正在计算模型各项指标平均值并生成对比表格...")
+    # 按模型分组，计算各项数值指标的平均值，并保留4位小数以彰显严谨性
+    summary_table = df.groupby('Model')[
+        ['Entity_accuracy', 'Accuracy', 'Faithfulness', 'BERTScore', 'ROUGE_L']].mean().round(4)
+
+    # 导出为 Markdown 格式 (方便在普通编辑器或 GitHub 查看)
+    # summary_table.to_markdown(os.path.join(output_dir, "metrics_summary_table.md"))
+    # 导出为 LaTeX 格式 (如果你用 Overleaf 或 LaTeX 写论文，直接把这文件里的代码复制过去即可！)
+    # summary_table.to_latex(os.path.join(output_dir, "metrics_summary_table.tex"))
+    # 导出为 Excel 格式 (方便手动调整格式)
+    summary_table.to_csv(os.path.join(output_dir, "metrics_summary_table.csv"))
+
+    print("\n" + "=" * 50)
+    print(" 论文对比数据表格 (Preview):")
+    #print(summary_table.to_markdown())
+    print("=" * 50 + "\n")
+
 
     # 绘图配置
-    plt.figure(figsize=(14,7))
-    sns.set_theme(style="whitegrid",font="SimHei",font_scale=1.2)
+    # 1.字体设置
+    plt.rcParams['font.sans-serif'] = ['Arial', 'Helvetica', 'Times New Roman', 'SimHei']
+    plt.rcParams['axes.unicode_minus'] = False
 
+    #2.背景设置
+    sns.set_theme(style="white",font="SimHei",font_scale=1.2)
+    #配色方案保留
     palette={"Ours (Full RAG)": "#e74c3c", "Qwen2.5-14B": "#3498db", "Baichuan2-13B": "#2ecc71"}
 
-    ax=sns.barplot(
-        data=df,
-        x="Category",
-        y="Key_Fact_Score",
-        hue="Model",
-        palette=palette,
-        edgecolor="white",
-        linewidth=1
+    # 定义要绘制的图表配置 (包含新增指标)
+    metrics_config = [
+        {"column": "Entity_accuracy", "title": "Fact Accuracy Comparison", "ylabel": "Entity Accuracy Score"},
+        {"column": "Accuracy", "title": "Overall Semantic Accuracy", "ylabel": "Accuracy Score"},
+        {"column": "Faithfulness", "title": "Faithfulness (Hallucination Prevention)", "ylabel": "Faithfulness Score"},
+        {"column": "BERTScore", "title": "BERTScore (Semantic Similarity)", "ylabel": "BERTScore"}
+    ]
+    print("\n 正在生成高质量 SCI 论文图表 (同时导出 PNG 与矢量图 PDF)...")
 
-    )
+    for i,config in enumerate(metrics_config):
+        plt.figure(figsize=(10, 6))
 
-    plt.title("Fact Accuracy Comparison: RAG vs. 13B/14B Baselines", fontsize=16, fontweight='bold', pad=20)
-    plt.ylim(0, 1.25)
-    plt.ylabel("Key Fact Score (0-1)")
-    plt.xlabel("")
-    plt.legend(title="Model Architecture", bbox_to_anchor=(1.01, 1), loc='upper left')
+        ax = sns.barplot(
+            data=df,
+            x="Category",
+            y=config["column"],
+            hue="Model",
+            palette=palette,
+            edgecolor="black",#由white改为black
+            linewidth=0.8,
+            errorbar=None #去掉误差棒
+        )
 
-    # 添加数值标签
-    for container in ax.containers:
-        ax.bar_label(container, fmt='%.2f', padding=3, fontsize=10)
+        plt.title(config["title"], fontsize=16, fontweight='bold', pad=20)
+        max_val=df[config["column"]].max()
+        plt.ylim(0, max(0.5, max_val * 1.35))
 
-    plt.tight_layout()
-    plt.savefig("benchmark_v2_chart.png", dpi=300)
-    print("\n✅ 对比实验完成！")
-    print("   图表已保存: benchmark_v2_chart.png")
+        #plt.ylim(0, 1.25)  # 留出顶部空间放图例和数值标签
+        plt.ylabel(config["ylabel"],fontweight='bold')
+        plt.xlabel("")
+
+        # 【关键修改 3】：图例美化 (横向排列，放置在图表上方正中间，去掉图例边框)
+        plt.legend(title="",  loc='upper center',ncol=3, frameon=False)
+
+        # 添加柱子上的精确数值标签
+        for container in ax.containers:
+            ax.bar_label(container, fmt='%.2f', padding=3, fontsize=11)
+
+        # 【关键修改 4】：坐标轴与网格线净化
+        ax.spines['top'].set_visible(False)  # 移除顶部黑线
+        ax.spines['right'].set_visible(False)  # 移除右侧黑线
+        ax.grid(axis='y', linestyle='--', alpha=0.6)  # 仅保留柔和的水平辅助虚线
+
+        plt.tight_layout()
+
+        # 拼接完整的保存路径
+        # save_path = os.path.join(output_dir, f"chart_{i + 1}_{config['column'].lower()}.png")
+        # plt.savefig(save_path, dpi=300, bbox_inches='tight')
+        # plt.close()  # 画完一张关一张，防止内存泄漏和图像重叠
+
+        # 【关键修改 5】：双格式保存！
+        # 存一份 PNG 供你日常预览，存一份 PDF (无损矢量图) 供你直接插入 LaTeX 或 Word 论文排版
+        save_path_png = os.path.join(output_dir, f"chart_{i + 1}_{config['column'].lower()}.png")
+        save_path_pdf = os.path.join(output_dir, f"chart_{i + 1}_{config['column'].lower()}.pdf")
+
+        plt.savefig(save_path_png, dpi=300, bbox_inches='tight')
+        plt.savefig(save_path_pdf, format='pdf', bbox_inches='tight')
+        plt.close()
+
+    print(f"\n 所有对比实验与可视化圆满完成！数据均已归档至 [{output_dir}] 目录中。")
+
 
 if __name__ == "__main__":
     run_benchmark()
