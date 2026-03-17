@@ -4,9 +4,10 @@
     <option name="autoReloadType" value="SELECTIVE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="ccfe8d5e-12fd-42f5-98e7-07267dcd94c3" name="更改" comment="修改对比实验结果">
-      <change beforePath="$PROJECT_DIR$/streamlit_ui.py" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/test.ipynb" beforeDir="false" />
+    <list default="true" id="ccfe8d5e-12fd-42f5-98e7-07267dcd94c3" name="更改" comment="去掉前期多余文件">
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/run_experiment.py" beforeDir="false" afterPath="$PROJECT_DIR$/run_experiment.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/test/gemini_copy.py" beforeDir="false" afterPath="$PROJECT_DIR$/test/gemini_copy.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -35,7 +36,7 @@
   <component name="Git.Settings">
     <option name="RECENT_BRANCH_BY_REPOSITORY">
       <map>
-        <entry key="$PROJECT_DIR$" value="3-3" />
+        <entry key="$PROJECT_DIR$" value="3-9" />
       </map>
     </option>
     <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
@@ -70,46 +71,46 @@
     <option name="hideEmptyMiddlePackages" value="true" />
     <option name="showLibraryContents" value="true" />
   </component>
-  <component name="PropertiesComponent"><![CDATA[{
-  "keyToString": {
-    "ASKED_ADD_EXTERNAL_FILES": "true",
-    "Python.LoRA_deepseek.executor": "Run",
-    "Python.app.executor": "Run",
-    "Python.benchmark.executor": "Run",
-    "Python.build_medicalgraph.executor": "Run",
-    "Python.download.executor": "Run",
-    "Python.download_baichuan.executor": "Run",
-    "Python.fix_model.executor": "Run",
-    "Python.graphrag_deepseek.executor": "Run",
-    "Python.graphrag_llm.executor": "Run",
-    "Python.lora.executor": "Run",
-    "Python.ollama_test.executor": "Run",
-    "Python.rag_enhancer.executor": "Run",
-    "Python.run_experiment.executor": "Run",
-    "Python.streamlit_ui.executor": "Run",
-    "RunOnceActivity.MCP Project settings loaded": "true",
-    "RunOnceActivity.OpenProjectViewOnStart": "true",
-    "RunOnceActivity.ShowReadmeOnStart": "true",
-    "RunOnceActivity.TerminalTabsStorage.copyFrom.TerminalArrangementManager.252": "true",
-    "RunOnceActivity.git.unshallow": "true",
-    "RunOnceActivity.typescript.service.memoryLimit.init": "true",
-    "SHARE_PROJECT_CONFIGURATION_FILES": "true",
-    "WebServerToolWindowPanel.toolwindow.highlight.mappings": "true",
-    "WebServerToolWindowPanel.toolwindow.highlight.symlinks": "true",
-    "WebServerToolWindowPanel.toolwindow.show.date": "false",
-    "WebServerToolWindowPanel.toolwindow.show.permissions": "false",
-    "WebServerToolWindowPanel.toolwindow.show.size": "false",
-    "git-widget-placeholder": "3-9",
-    "last_opened_file_path": "E:/google-cloud-aiplugin-1.43.2-252.zip",
-    "node.js.detected.package.eslint": "true",
-    "node.js.detected.package.tslint": "true",
-    "node.js.selected.package.eslint": "(autodetect)",
-    "node.js.selected.package.tslint": "(autodetect)",
-    "nodejs_package_manager_path": "npm",
-    "settings.editor.selected.configurable": "preferences.pluginManager",
-    "vue.rearranger.settings.migration": "true"
+  <component name="PropertiesComponent">{
+  &quot;keyToString&quot;: {
+    &quot;ASKED_ADD_EXTERNAL_FILES&quot;: &quot;true&quot;,
+    &quot;Python.LoRA_deepseek.executor&quot;: &quot;Run&quot;,
+    &quot;Python.app.executor&quot;: &quot;Run&quot;,
+    &quot;Python.benchmark.executor&quot;: &quot;Run&quot;,
+    &quot;Python.build_medicalgraph.executor&quot;: &quot;Run&quot;,
+    &quot;Python.download.executor&quot;: &quot;Run&quot;,
+    &quot;Python.download_baichuan.executor&quot;: &quot;Run&quot;,
+    &quot;Python.fix_model.executor&quot;: &quot;Run&quot;,
+    &quot;Python.graphrag_deepseek.executor&quot;: &quot;Run&quot;,
+    &quot;Python.graphrag_llm.executor&quot;: &quot;Run&quot;,
+    &quot;Python.lora.executor&quot;: &quot;Run&quot;,
+    &quot;Python.ollama_test.executor&quot;: &quot;Run&quot;,
+    &quot;Python.rag_enhancer.executor&quot;: &quot;Run&quot;,
+    &quot;Python.run_experiment.executor&quot;: &quot;Run&quot;,
+    &quot;Python.streamlit_ui.executor&quot;: &quot;Run&quot;,
+    &quot;RunOnceActivity.MCP Project settings loaded&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.OpenProjectViewOnStart&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.TerminalTabsStorage.copyFrom.TerminalArrangementManager.252&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.git.unshallow&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.typescript.service.memoryLimit.init&quot;: &quot;true&quot;,
+    &quot;SHARE_PROJECT_CONFIGURATION_FILES&quot;: &quot;true&quot;,
+    &quot;WebServerToolWindowPanel.toolwindow.highlight.mappings&quot;: &quot;true&quot;,
+    &quot;WebServerToolWindowPanel.toolwindow.highlight.symlinks&quot;: &quot;true&quot;,
+    &quot;WebServerToolWindowPanel.toolwindow.show.date&quot;: &quot;false&quot;,
+    &quot;WebServerToolWindowPanel.toolwindow.show.permissions&quot;: &quot;false&quot;,
+    &quot;WebServerToolWindowPanel.toolwindow.show.size&quot;: &quot;false&quot;,
+    &quot;git-widget-placeholder&quot;: &quot;3-9final&quot;,
+    &quot;last_opened_file_path&quot;: &quot;E:/google-cloud-aiplugin-1.43.2-252.zip&quot;,
+    &quot;node.js.detected.package.eslint&quot;: &quot;true&quot;,
+    &quot;node.js.detected.package.tslint&quot;: &quot;true&quot;,
+    &quot;node.js.selected.package.eslint&quot;: &quot;(autodetect)&quot;,
+    &quot;node.js.selected.package.tslint&quot;: &quot;(autodetect)&quot;,
+    &quot;nodejs_package_manager_path&quot;: &quot;npm&quot;,
+    &quot;settings.editor.selected.configurable&quot;: &quot;preferences.pluginManager&quot;,
+    &quot;vue.rearranger.settings.migration&quot;: &quot;true&quot;
   }
-}]]></component>
+}</component>
   <component name="RecentsManager">
     <key name="CopyFile.RECENT_KEYS">
       <recent name="E:\rag_llm\images" />
@@ -121,7 +122,7 @@
       <recent name="E:\rag_llm\test" />
     </key>
   </component>
-  <component name="RunManager" selected="Python.benchmark">
+  <component name="RunManager" selected="Python.run_experiment">
     <configuration name="benchmark" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
       <module name="rag_llm" />
       <option name="ENV_FILES" value="" />
@@ -239,10 +240,10 @@
     </configuration>
     <recent_temporary>
       <list>
+        <item itemvalue="Python.run_experiment" />
         <item itemvalue="Python.benchmark" />
         <item itemvalue="Python.download_baichuan" />
         <item itemvalue="Python.download" />
-        <item itemvalue="Python.run_experiment" />
         <item itemvalue="Python.build_medicalgraph" />
       </list>
     </recent_temporary>
@@ -250,8 +251,7 @@
   <component name="SharedIndexes">
     <attachedChunks>
       <set>
-        <option value="bundled-js-predefined-d6986cc7102b-9b0f141eb926-JavaScript-PY-253.29346.308" />
-        <option value="bundled-python-sdk-ca5e2b39c7df-6e1f45a539f7-com.jetbrains.pycharm.pro.sharedIndexes.bundled-PY-253.29346.308" />
+        <option value="bundled-python-sdk-09665e90c3a7-b11f5e8da5ad-com.jetbrains.pycharm.pro.sharedIndexes.bundled-PY-233.15026.15" />
       </set>
     </attachedChunks>
   </component>
@@ -291,6 +291,7 @@
       <workItem from="1770555728011" duration="6760000" />
       <workItem from="1771334939389" duration="1005000" />
       <workItem from="1771337148923" duration="414000" />
+      <workItem from="1773230817607" duration="5286000" />
     </task>
     <task id="LOCAL-00001" summary="增加了对比实验结果及可视化">
       <option name="closed" value="true" />
@@ -348,7 +349,15 @@
       <option name="project" value="LOCAL" />
       <updated>1773064391242</updated>
     </task>
-    <option name="localTasksCounter" value="8" />
+    <task id="LOCAL-00008" summary="去掉前期多余文件">
+      <option name="closed" value="true" />
+      <created>1773065060084</created>
+      <option name="number" value="00008" />
+      <option name="presentableId" value="LOCAL-00008" />
+      <option name="project" value="LOCAL" />
+      <updated>1773065060084</updated>
+    </task>
+    <option name="localTasksCounter" value="9" />
     <servers />
   </component>
   <component name="TypeScriptGeneratedFilesManager">
@@ -382,7 +391,8 @@
     <MESSAGE value="增加了对比实验结果及可视化" />
     <MESSAGE value="修改计算方式，调整温度和惩罚参数" />
     <MESSAGE value="修改对比实验结果" />
-    <option name="LAST_COMMIT_MESSAGE" value="修改对比实验结果" />
+    <MESSAGE value="去掉前期多余文件" />
+    <option name="LAST_COMMIT_MESSAGE" value="去掉前期多余文件" />
   </component>
   <component name="com.intellij.coverage.CoverageDataManagerImpl">
     <SUITE FILE_PATH="coverage/rag_llm$download.coverage" NAME="download 覆盖结果" MODIFIED="1772452633160" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="true" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$/test" />
@@ -391,7 +401,7 @@
     <SUITE FILE_PATH="coverage/rag_llm$streamlit_ui.coverage" NAME="streamlit_ui 覆盖结果" MODIFIED="1741873486425" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="true" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
     <SUITE FILE_PATH="coverage/rag_llm$graphrag_llm.coverage" NAME="graphrag_llm 覆盖结果" MODIFIED="1741411502263" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="true" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
     <SUITE FILE_PATH="coverage/rag_llm$fix_model.coverage" NAME="fix_model 覆盖结果" MODIFIED="1768478496664" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="true" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
-    <SUITE FILE_PATH="coverage/rag_llm$run_experiment.coverage" NAME="run_experiment 覆盖结果" MODIFIED="1772451138982" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="true" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
+    <SUITE FILE_PATH="coverage/rag_llm$run_experiment.coverage" NAME="run_experiment 覆盖结果" MODIFIED="1773711310155" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="true" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
     <SUITE FILE_PATH="coverage/rag_llm$ollama_test.coverage" NAME="ollama_test 覆盖结果" MODIFIED="1742740596871" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="true" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$/test" />
     <SUITE FILE_PATH="coverage/rag_llm$graphrag_deepseek.coverage" NAME="graphrag_deepseek 覆盖结果" MODIFIED="1741444775306" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="true" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
     <SUITE FILE_PATH="coverage/rag_llm$rag_enhancer.coverage" NAME="rag_enhancer 覆盖结果" MODIFIED="1767360788860" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="true" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />

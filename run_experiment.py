@@ -29,6 +29,7 @@ class ExperimentRunner:
         self.evaluator = MedicalRagEvaluator()
         self.metrics_calculator = MedicalMetricsCalculator()
         self.results = {}
+        self.output_dir="."
 
     def run_full_experiment(self,questions):
         """运行完整实验"""
@@ -129,7 +130,7 @@ class ExperimentRunner:
     def save_intermediate_results(self,results,suffix=""):
         """保存中间结果"""
         timestamp=datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename=f"experiment_results_{suffix}_{timestamp}.json"
+        filename=os.path.join(self.output_dir,f"experiment_results_{suffix}_{timestamp}.json")
 
         with open(filename,'w',encoding='utf-8') as f:
             #转化无法序列化的对象
@@ -197,13 +198,6 @@ class ExperimentRunner:
 
 
         numeric_cols=df.select_dtypes(include=['float64','int64']).columns
-        # summary=df.groupby('group')[numeric_cols].agg(['mean','std']).round(3)
-        #
-        # #重命名列
-        # summary.columns=['_'.join(col).strip() for col in summary.columns.values]
-        # summary=summary.rename(columns={
-        #     col:col.replace('_mean','') for col in summary.columns if '_mean' in col
-        # })
         summary=df.groupby('group')[numeric_cols].mean().round(3)
 
         return  df,summary
@@ -224,6 +218,63 @@ class ExperimentRunner:
         print("DEBUG: Summary Columns ->", summary_df.columns.tolist())
         #palette='viridis'
 
+        # ================= PART 1: 保存独立精美子图 =================
+        print("\n 正在拆分并单独保存各个实验指标子图...")
+        individual_plots = [
+            ("chart_1_factual_accuracy", ['entity_accuracy', 'faithfulness'], 'Factual Consistency & Entity Accuracy',
+             'Score (0-1)', 'viridis'),
+            ("chart_2_semantic_similarity", ['bert_f1', 'semantic_score'], 'Semantic Similarity (BERT vs Cosine)',
+             'Score (0-1)', 'Set2'),
+            ("chart_3_retrieval_quality", ['kg_f1', 'kg_precision', 'kg_recall'], 'Knowledge Retrieval Performance',
+             'Score (0-1)', 'RdYlGn'),
+            ("chart_4_hallucination", ['hallucination_score'], 'Hallucination Rate (Lower is Better)', 'Score (0-1)',
+             '#e74c3c'),
+            ("chart_5_inference_latency", ['response_time'], 'Inference Latency (Seconds)', 'Seconds', '#34495e'),
+            ("chart_6_response_length", ['response_length'], 'Avg Response Length (Chars)', 'Chars', '#95a5a6')
+        ]
+
+        for filename, cols, title, ylabel, palette in individual_plots:
+            valid_cols = [c for c in cols if c in summary_df.columns]
+            if not valid_cols: continue
+
+            plt.figure(figsize=(9, 6))
+            if isinstance(palette, str) and palette.startswith('#'):
+                ax = summary_df[valid_cols].plot(kind='bar', color=palette, width=0.4, edgecolor='black', linewidth=0.8)
+            else:
+                ax = summary_df[valid_cols].plot(kind='bar', colormap=palette, width=0.6, edgecolor='black',
+                                                 linewidth=0.8)
+
+            plt.title(title, fontsize=15, fontweight='bold', pad=20)
+
+            # 动态Y轴限制，给图例留出上方空间
+            max_val = summary_df[valid_cols].max().max()
+            plt.ylim(0, max(0.5, max_val * 1.35))
+
+            plt.ylabel(ylabel, fontweight='bold')
+            plt.xlabel("")
+
+            # 将图例横向居中放置在图表内部上方
+            if len(valid_cols) > 1:
+                plt.legend(loc='upper center', ncol=len(valid_cols), frameon=False, fontsize=10)
+            else:
+                if ax.get_legend(): ax.get_legend().remove()
+
+            # 标注数值
+            for container in ax.containers:
+                ax.bar_label(container, fmt='%.3f', padding=3, fontsize=11)
+
+            ax.spines['top'].set_visible(False)
+            ax.spines['right'].set_visible(False)
+            ax.grid(axis='y', linestyle='--', alpha=0.6)
+            plt.setp(ax.get_xticklabels(), rotation=0)
+
+            plt.tight_layout()
+            # 保存到时间戳文件夹
+            plt.savefig(os.path.join(self.output_dir, f"{filename}.png"), dpi=300, bbox_inches='tight')
+            plt.savefig(os.path.join(self.output_dir, f"{filename}.pdf"), format='pdf', bbox_inches='tight')
+            plt.close()
+
+        # ================= PART 2: 六宫格汇总图 (可选用于大纲) =================
         # 3. 创建画布 (2行3列, 宽20英寸, 高12英寸)
         fig,axes=plt.subplots(2,3,figsize=(20,12))
         plt.subplots_adjust(wspace=0.3, hspace=0.4)  # 调整子图间距
@@ -298,19 +349,6 @@ class ExperimentRunner:
             plt.setp(ax_time.get_xticklabels(), rotation=0)
 
 
-        # # 右轴：折线图 (Length)
-        # ax_len2 = ax_len.twinx()
-        # ax_len2.plot(range(len(summary_df)), summary_df['response_length'], color='#E64B35',
-        #              marker='o', linewidth=2.5, linestyle='--')
-        # ax_len2.set_ylabel("Length(chars)", color='#E64B35', fontweight='bold')
-        #
-        #
-        # # 统一格式化
-        # ax_len.spines['top'].set_visible(False)
-        # ax_len2.spines['top'].set_visible(False)
-        # ax_len.grid(True, linestyle='--', alpha=0.4, axis='y')
-        # plt.setp(ax_len.get_xticklabels(), rotation=0)
-
         #6.[性能] 响应时间
         ax_len = axes[1, 2]
         if 'response_length' in summary_df.columns:
@@ -322,9 +360,9 @@ class ExperimentRunner:
 
         # 保存
         plt.tight_layout()
-        plt.savefig('sci_experiment_result.pdf', format='pdf', bbox_inches='tight')
-        plt.savefig('sci_experiment_result.png', dpi=300, bbox_inches='tight')
-        print("\n[绘图完成] 结果已保存为 sci_experiment_result.png/.pdf")
+        plt.savefig(os.path.join(self.output_dir,'sci_experiment_result.pdf'), format='pdf', bbox_inches='tight')
+        plt.savefig(os.path.join(self.output_dir,'sci_experiment_result.png'), dpi=300, bbox_inches='tight')
+        plt.close()
 
         # ================= PART 2: 能力全景热力图 (Heatmap) =================
         plt.figure(figsize=(14, 9))
@@ -360,9 +398,9 @@ class ExperimentRunner:
             plt.tight_layout()
 
             # 保存热力图
-            plt.savefig('sci_experiment_heatmap.pdf', format='pdf', bbox_inches='tight')
-            plt.savefig('sci_experiment_heatmap.png', dpi=300, bbox_inches='tight')
-            print("[绘图完成] 全景热力图已保存 (sci_experiment_heatmap.png)。")
+            plt.savefig(os.path.join(self.output_dir,'sci_experiment_heatmap.pdf'), format='pdf', bbox_inches='tight')
+            plt.savefig(os.path.join(self.output_dir,'sci_experiment_heatmap.png'), dpi=300, bbox_inches='tight')
+            plt.close()
 
 
 
@@ -376,16 +414,16 @@ def main():
             # 金标准：包含图谱里的精确数字
             "ground_truth": "肺出血－肾炎综合征的治愈率大约是60%-70%。治疗周期通常需要3-6个月。需要配合免疫抑制剂治疗。"
         },
-        # {
-        #     "question": "治疗二硫化碳中毒的常用药物是由哪些特定厂家生产的？请列出药名和对应的生产企业。",
-        #     # 金标准：包含生僻的厂商名 (请根据你的 data/medical.json 实际内容微调这里)
-        #     "ground_truth": "治疗二硫化碳中毒的常用药物包括乙酰胺注射液。其生产厂家包括上海及江苏的制药企业，如江苏大丰制药厂等（具体需根据图谱数据）。"
-        # },
-        # {
-        #     "question": "大叶性肺炎患者推荐吃哪些具体的蔬菜？忌吃什么水果？",
-        #     # 金标准：包含具体的食物实体
-        #     "ground_truth": "大叶性肺炎患者推荐吃多汁和维生素丰富的蔬菜，如黄瓜、冬瓜、西红柿、芹菜。忌吃辛辣刺激或生冷的食物，如辣椒、生梨、西瓜等寒性水果。"
-        # },
+        {
+            "question": "治疗二硫化碳中毒的常用药物是由哪些特定厂家生产的？请列出药名和对应的生产企业。",
+            # 金标准：包含生僻的厂商名 (请根据你的 data/medical.json 实际内容微调这里)
+            "ground_truth": "治疗二硫化碳中毒的常用药物包括乙酰胺注射液。其生产厂家包括上海及江苏的制药企业，如江苏大丰制药厂等（具体需根据图谱数据）。"
+        },
+        {
+            "question": "大叶性肺炎患者推荐吃哪些具体的蔬菜？忌吃什么水果？",
+            # 金标准：包含具体的食物实体
+            "ground_truth": "大叶性肺炎患者推荐吃多汁和维生素丰富的蔬菜，如黄瓜、冬瓜、西红柿、芹菜。忌吃辛辣刺激或生冷的食物，如辣椒、生梨、西瓜等寒性水果。"
+        },
         {
             "question": "百日咳如果治疗不及时，最容易引发哪三种具体的并发症？",
             # 金标准
@@ -396,7 +434,15 @@ def main():
     test_questions = [item["question"] for item in test_suite]
     ground_truths = {item["question"]: item["ground_truth"] for item in test_suite}
 
+
+
+    current_time=datetime.now().strftime("%Y%m%d-%H%M")
+    output_dir=f"ablation_results_{current_time}"
+    os.makedirs(output_dir, exist_ok=True)
+    print(f"\n 正在创建实验结果归档文件夹: {output_dir}")
+
     runner=ExperimentRunner()
+    runner.output_dir=output_dir
 
     #2.运行实验
     print(">>>开始消融实验...")
@@ -411,8 +457,8 @@ def main():
     detailed_df,summary_df=runner.generate_report(metrics_results)
 
     #5.保存与展示
-    detailed_df.to_csv('detailed_experiment_sci.csv', encoding='utf-8', index=False)
-    summary_df.to_csv('experiment_summary_sci.csv', encoding='utf-8')
+    detailed_df.to_csv(os.path.join(output_dir,'detailed_experiment_sci.csv'), encoding='utf-8', index=False)
+    summary_df.to_csv(os.path.join(output_dir,'experiment_summary_sci.csv'), encoding='utf-8')
 
     #显示结果
     print("\n=== 实验汇总结果 ===")
@@ -422,7 +468,7 @@ def main():
     runner.visualize_results(summary_df)
 
     #保存完整结果
-    with open('full_experiment_results.json', 'w', encoding='utf-8') as f:
+    with open(os.path.join(output_dir,'full_experiment_results.json'), 'w', encoding='utf-8') as f:
         json.dump({
             'results': {
                 question: {
