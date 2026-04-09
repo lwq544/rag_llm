@@ -254,40 +254,24 @@ class MedicalMetricsCalculator:
         衡量 RAG 的检索内容是否被 response 有效利用 (Utilization)。
         这可以体现 Retrieval - Generation 的一致性。
         """
-        # if not related_info:
-        #     return  {'f1': 0.0, 'precision': 0.0, 'recall': 0.0}
-        #
-        # # 提取相关信息里的 target 实体 (简单处理)
-        # # 注意：这里假设 related_info 把实体放在 'target' 字段
-        # kg_targets = set()
-        # for item in related_info:
-        #     if isinstance(item, dict):
-        #         t = item.get('target')
-        #         if t:kg_targets.add(str(t))
-        #
-        # if not kg_targets: return  {'f1': 0.0, 'precision': 0.0, 'recall': 0.0}
-        #
-        # hit = 0
-        # for e in kg_targets:
-        #     if self._is_fuzzy_match(e, response):
-        #         hit += 1
-        #
-        # # Precision 逻辑：hit / Retrieval Size
-        # precision = hit / len(related_info) if len(related_info) > 0 else 0
-        # # Recall 逻辑： hit / Unique Entities in Retrieval
-        # recall = hit / len(kg_targets)
-        # f1=0.0
-        # if (precision + recall) > 0:
-        #     f1 = 2 * (precision * recall) / (precision + recall)
-        #
-        # return {'f1': round(f1, 3), 'precision': round(precision, 3), 'recall': round(recall, 3)}
+
         if not related_info:
             return {'f1': 0.0, 'precision': 0.0, 'recall': 0.0}
 
         # 1. 计算 Precision (精确率/利用率)
         # 分母：检索到的图谱实体总数
-        kg_targets = set([str(item.get('target')) for item in related_info if item.get('target')])
+        #kg_targets = set([str(item.get('target')) for item in related_info if item.get('target')])
         # 分子：模型回答中用到了多少个检索实体
+        #1.提取检索到的实体，并清理多条路径附带的后缀
+        kg_targets=set()
+        for item in related_info:
+            if item.get('target'):
+                raw_target = str(item['target'])
+                # 【关键修复】：将 "糖尿病肾病(经由高血压)" 清洗为 "糖尿病肾病"
+                clean_target = raw_target.split('(经由')[0].strip()
+                kg_targets.add(clean_target)
+
+        #2 计算Precision 准确率
         hit = sum(1 for e in kg_targets if self._is_fuzzy_match(e, response))
         precision = hit / len(related_info) if len(related_info) > 0 else 0.0
 
@@ -323,15 +307,30 @@ class MedicalMetricsCalculator:
         total_kws = 0
         hit_kws = 0
 
+        #兼容旧版
+        if isinstance(disease_info, dict):
+            for key in ['desc', 'prevent', 'cause', 'easy_get', 'cure_way']:
+                val = disease_info.get(key)
+                if val and isinstance(val, str):
+                    kws = [w for w in jieba.cut(val) if len(w) > 1][:5]
+                    total_kws += len(kws)
+                    for kw in kws:
+                        if kw in response:
+                            hit_kws += 1
 
-        for key in ['desc', 'prevent', 'cause', 'easy_get', 'cure_way']:
-            val = disease_info.get(key)
-            if val and isinstance(val, str):
-                kws = [w for w in jieba.cut(val) if len(w) > 1][:5]
-                total_kws += len(kws)
-                for kw in kws:
-                    if kw in response:
-                        hit_kws += 1
+        #新版
+        elif isinstance(disease_info, list):
+            combined_text = "".join(disease_info)
+            # 提取文本中的核心名词作为打分依据
+            stop_words = {'的', '是', '在', '有', '简介', '原因', '预防', '治疗','治愈概率','易感人群','治疗周期'}
+            kws = [w for w in jieba.cut(combined_text) if len(w) > 1 and w not in stop_words][:20]
+            total_kws = len(kws)
+            for kw in kws:
+                if self._is_fuzzy_match(kw, response):
+                    hit_kws += 1
+
+
+
         return round(hit_kws / total_kws, 3) if total_kws > 0 else 0.5
 
     def _is_fuzzy_match(self, target, text):
@@ -349,9 +348,11 @@ class MedicalMetricsCalculator:
             if 'symptom' in d: parts.append(f"{name}的症状包括：{d['symptom']}。")
             if 'prevent' in d: parts.append(f"预防措施有：{d['prevent']}。")
             if 'treatment' in d: parts.append(f"治疗方法包括：{d['treatment']}。")
+        elif isinstance(d,list):
+            parts.extend(d)
 
         r_str = self._convert_data_to_str(r)
-        if r_str: parts.append(f"相关信息：{r_str}")
+        if r_str: parts.append(f"相关临床事实：{r_str}")
         return "".join(parts)
 
     def _convert_data_to_str(self, data):

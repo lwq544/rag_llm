@@ -324,17 +324,6 @@ class ExperimentRunner:
             plt.setp(ax_hal.get_xticklabels(), rotation=0)
 
 
-
-        # --- 子图 5: 推理延迟 ---
-        # ax_len = axes[1, 1]
-        # # 柱状图：简洁性 (颜色 1)
-        # summary_df[['conciseness']].plot(kind='bar', ax=ax_len, color='#4DBBD5',
-        #                                  width=0.4, legend=False)
-        # ax_len.set_title('Conciseness vs Length', fontsize=14, fontweight='bold', pad=15)
-        # ax_len.set_ylabel("Conciseness (0-1)", color='#4DBBD5', fontweight='bold')
-        # ax_len.set_ylim(0, 1.2)
-        # ax_len.spines['top'].set_visible(False)
-
         ax_time = axes[1, 1]
         if 'response_time' in summary_df.columns:
             summary_df['response_time'].plot(kind='bar', ax=ax_time, color='#34495e', width=0.5)
